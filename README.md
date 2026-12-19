@@ -1,8 +1,6 @@
-<p align="center">
-  <img src="assets/icon-256.png" width="96" alt="Relay 图标">
-</p>
-
-<h1 align="center">Relay</h1>
+<h1 align="center">
+  <img src="assets/icon-256.png" width="44" align="absmiddle" alt="Relay 图标">&nbsp;Relay
+</h1>
 
 <p align="center">通过 SSH 反向端口转发，让服务器借用本机代理上网。</p>
 
