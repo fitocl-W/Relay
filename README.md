@@ -4,7 +4,13 @@
 
 <p align="center">通过 SSH 反向端口转发，让服务器借用本机代理上网。</p>
 
-> 本文对应 **4.1.1 本地开发版**，尚未发布。[GitHub Releases](https://github.com/fitocl-W/Relay/releases) 仍为 **4.0.2**。4.0.2 不校验 SSH 主机密钥，保存的服务器密码为明文。
+<p align="center">
+  <a href="https://github.com/fitocl-W/Relay/releases/download/v4.1.1/RelaySetup-4.1.1.exe"><strong>下载 Relay 4.1.1 · Windows x64</strong></a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/fitocl-W/Relay/releases/tag/v4.1.1">更新日志</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/fitocl-W/Relay/releases">历史版本</a>
+</p>
 
 ![Relay 总览](docs/images/overview.png)
 
@@ -20,8 +26,10 @@
 
 ## 安装
 
-- **Windows 10 / 11（64 位）** 可运行本地构建的 `RelaySetup-4.1.1.exe` 覆盖升级。升级前请加密备份 `~/.ssh`，包括配置、主机记录和密钥。
+- **Windows 10 / 11（64 位）** 下载 [RelaySetup-4.1.1.exe](https://github.com/fitocl-W/Relay/releases/download/v4.1.1/RelaySetup-4.1.1.exe)，运行安装程序即可全新安装或从 4.0.2 覆盖升级。升级前建议加密备份 `~/.ssh`，包括配置、主机记录和密钥。
 - **macOS（Apple 芯片）** 请[自行编译](#从源码构建)。4.1.1 尚未在 macOS 实机验证。
+
+从 4.0.2 升级后，首次启动会尝试将旧密码迁移到 Windows 凭据管理器。首次连接未记录的服务器时，请先核对主机指纹。详见[凭据与安全](#凭据与安全)。
 
 ## 使用
 
@@ -83,3 +91,10 @@ cargo clippy --locked --all-targets --all-features --no-deps -- -D warnings
 ## 许可证
 
 [MIT](LICENSE)。界面基于 [Slint](https://slint.dev)（Slint Royalty-free License 2.0），字体 Source Serif 4、更纱黑体 UI SC、Cascadia Mono 采用 SIL Open Font License 1.1。全部第三方许可证随安装包附在 `licenses` 文件夹中。
+
+<a href="https://slint.dev/">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/slint/MadeWithSlint-logo-dark.svg">
+    <img src="assets/slint/MadeWithSlint-logo-light.svg" alt="Made with Slint" width="106">
+  </picture>
+</a>

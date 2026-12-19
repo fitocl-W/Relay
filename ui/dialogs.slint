@@ -1,6 +1,6 @@
 // 对话框：窗口内的居中浮层（添加 / 编辑服务器、确认删除、设置）。
 
-import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { ScrollView } from "std-widgets.slint";
 import { Identity } from "access.slint";
 import { Theme } from "theme.slint";
 import { Button, Group, Segmented, SettingRow, SpinField, TextField, TintPicker } from "widgets.slint";
@@ -239,6 +239,44 @@ export component ConfirmDialog inherits DialogShell {
     }
 }
 
+// 使用 Slint 1.19.1 标准 AboutSlint 的原始徽标，横向排列版本和链接。
+// 升级 Cargo.toml 中固定的 Slint 版本时，同步更新此处的版本和徽标。
+component SlintAttribution inherits Rectangle {
+    property <string> version: "1.19.1";
+    property <string> website: "https://slint.dev/";
+    width: row.preferred-width;
+    height: 49px;
+    accessible-role: button;
+    accessible-label: "Slint " + root.version + "，打开 Slint 官网";
+    accessible-action-default => { Platform.open-url(root.website); }
+
+    row := HorizontalLayout {
+        spacing: 12px;
+        Image {
+            source: Theme.dark ? @image-url("../assets/slint/MadeWithSlint-logo-dark.svg")
+                               : @image-url("../assets/slint/MadeWithSlint-logo-light.svg");
+            width: 106px;
+            height: 49px;
+            image-fit: contain;
+            accessible-label: "#MadeWithSlint";
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 2px;
+            Text { text: "Version " + root.version; font-size: Theme.body-size; color: Theme.label; }
+            Text {
+                text: root.website;
+                font-size: Theme.caption-size;
+                color: link.has-hover ? Theme.accent.darker(0.14) : Theme.accent;
+            }
+        }
+    }
+    link := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { Platform.open-url(root.website); }
+    }
+}
+
 export component SettingsDialog inherits DialogShell {
     in property <string> proxy-text;
     in property <int> proxy-state;          // 0 检测中 / 1 可用 / 2 不可用
@@ -254,7 +292,7 @@ export component SettingsDialog inherits DialogShell {
     callback close-action-changed(int);
     callback done();
     dialog-width: 560px;
-    dialog-height: 814px;
+    dialog-height: 766px;
     function finish() {
         port-field.commit();
         root.done();
@@ -383,16 +421,10 @@ export component SettingsDialog inherits DialogShell {
                 Rectangle { height: 10px; }
                 Text { text: "关于"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
                 Group {
-                    // 上：Relay 本身；下：许可证与 Slint 署名（AboutSlint 自带 12px 内边距，
-                    // 所以右边距只留 4px，徽标右缘与上方 GitHub 按钮对齐）
                     VerticalLayout {
-                        padding-left: 16px;
-                        padding-right: 4px;
-                        padding-top: 16px;
-                        padding-bottom: 4px;
-                        spacing: 0px;
+                        padding: 16px;
+                        spacing: 16px;
                         HorizontalLayout {
-                            padding-right: 12px;
                             spacing: 12px;
                             Image {
                                 source: @image-url("../assets/icon-256.png");
@@ -415,13 +447,9 @@ export component SettingsDialog inherits DialogShell {
                                 }
                             }
                         }
-                        Rectangle { height: 16px; }
+                        Rectangle { height: 1px; background: Theme.sep; }
                         HorizontalLayout {
-                            padding-right: 12px;
-                            Rectangle { height: 1px; background: Theme.sep; }
-                        }
-                        Rectangle { height: 4px; }
-                        HorizontalLayout {
+                            spacing: 12px;
                             VerticalLayout {
                                 alignment: center;
                                 spacing: 2px;
@@ -429,11 +457,7 @@ export component SettingsDialog inherits DialogShell {
                                 Text { text: "界面基于 Slint 构建"; font-size: Theme.caption-size; color: Theme.secondary; }
                             }
                             Rectangle { horizontal-stretch: 1; }
-                            // 徽标宽 132px（原图 212×97），加上 AboutSlint 的内边距和版本号文字
-                            AboutSlint {
-                                width: 156px;
-                                height: 120px;
-                            }
+                            SlintAttribution { }
                         }
                     }
                 }
