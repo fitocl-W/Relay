@@ -9,9 +9,6 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path $PSScriptRoot -Parent
 Set-Location $root
 
-if ($env:RELAY_PRIVATE_FONT -eq "1") {
-    throw "RELAY_PRIVATE_FONT=1 会把私有字体编进程序，这样的安装包不能发布。请先清除这个环境变量。"
-}
 $version = (Select-String -Path Cargo.toml -Pattern '^version\s*=\s*"(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
 "Relay $version"
 

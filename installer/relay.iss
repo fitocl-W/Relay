@@ -84,6 +84,7 @@ Source: "..\target\release\relay.exe"; Flags: dontcopy
 Source: "..\LICENSE"; DestDir: "{app}\licenses"; DestName: "LICENSE-Relay.txt"; Flags: ignoreversion
 Source: "..\assets\fonts\OFL-SourceSerif4.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\assets\fonts\OFL-SarasaGothic.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
+Source: "..\assets\fonts\OFL-CascadiaMono.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 Source: "..\target\release\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}\licenses"; Flags: ignoreversion
 
 ; 只向 Windows 注册完整字体。目标目录跟随安装范围，已有文件不覆盖，卸载也不移除共享字体。
@@ -91,11 +92,13 @@ Source: "..\target\release\THIRD-PARTY-LICENSES.txt"; DestDir: "{app}\licenses";
 Source: "..\assets\fonts\SourceSerif4-Variable.ttf"; DestDir: "{autofonts}"; FontInstall: "Source Serif 4 Regular"; Check: NeedSystemFont(1); Flags: onlyifdoesntexist uninsneveruninstall solidbreak
 Source: "..\assets\fonts\SarasaUiSC-Regular.ttf"; DestDir: "{autofonts}"; FontInstall: "Sarasa UI SC"; Check: NeedSystemFont(2); Flags: onlyifdoesntexist uninsneveruninstall solidbreak
 Source: "..\assets\fonts\SarasaUiSC-SemiBold.ttf"; DestDir: "{autofonts}"; FontInstall: "Sarasa UI SC SemiBold"; Check: NeedSystemFont(4); Flags: onlyifdoesntexist uninsneveruninstall solidbreak
+Source: "..\assets\fonts\CascadiaMono.ttf"; DestDir: "{autofonts}"; FontInstall: "Cascadia Mono Regular"; Check: NeedSystemFont(8); Flags: onlyifdoesntexist uninsneveruninstall solidbreak
 #endif
 ; 测试包和不支持按用户安装字体的旧系统只写应用目录，不注册系统字体。
 Source: "..\assets\fonts\SourceSerif4-Variable.ttf"; DestDir: "{app}\fonts"; Check: NeedLocalFont(1); Flags: onlyifdoesntexist
 Source: "..\assets\fonts\SarasaUiSC-Regular.ttf"; DestDir: "{app}\fonts"; Check: NeedLocalFont(2); Flags: onlyifdoesntexist
 Source: "..\assets\fonts\SarasaUiSC-SemiBold.ttf"; DestDir: "{app}\fonts"; Check: NeedLocalFont(4); Flags: onlyifdoesntexist
+Source: "..\assets\fonts\CascadiaMono.ttf"; DestDir: "{app}\fonts"; Check: NeedLocalFont(8); Flags: onlyifdoesntexist
 
 #ifndef Test
 [InstallDelete]
@@ -181,7 +184,7 @@ begin
   Args := '--font-status';
   if IsAdminInstallMode then Args := '--font-status-machine';
   Result := Exec(Exe, Args, '', SW_HIDE, ewWaitUntilTerminated, Code)
-    and (Code >= 64) and (Code <= 71);
+    and (Code >= 64) and (Code <= 79);
   if not Result then Exit;
   FontMask := Code - 64;
   if Registered('Source Serif 4') or Registered('Source Serif 4 Regular') then
@@ -190,12 +193,14 @@ begin
     FontMask := FontMask or 2;
   if Registered('Sarasa UI SC SemiBold') or Registered('更纱黑体 UI SC SemiBold') then
     FontMask := FontMask or 4;
+  if Registered('Cascadia Mono') or Registered('Cascadia Mono Regular') then
+    FontMask := FontMask or 8;
 #ifdef Test
   { 仅可在隔离测试包模拟已有字重。 }
   Code := StrToIntDef(ExpandConstant('{param:TestFontMask|-1}'), -1);
-  if (Code >= 0) and (Code <= 7) then FontMask := Code;
+  if (Code >= 0) and (Code <= 15) then FontMask := Code;
 #endif
-  Log(Format('Relay font mask: %d (1=Source Serif 4, 2=Sarasa Regular, 4=Sarasa SemiBold)', [FontMask]));
+  Log(Format('Relay font mask: %d (1=Source Serif 4, 2=Sarasa Regular, 4=Sarasa SemiBold, 8=Cascadia Mono)', [FontMask]));
 end;
 
 { 读取旧版本信息：先查当前用户安装，再查所有用户安装 }
@@ -283,7 +288,7 @@ begin
   Result := '安装方式：' + NewLine + Space + Mode + NewLine + NewLine + MemoDirInfo;
   if RegisterWithWindows() then
     Result := Result + NewLine + NewLine + '字体' + NewLine + Space +
-      '仅安装缺少的 Source Serif 4 和更纱黑体 UI SC（常规、半粗）。' +
+      '仅补装缺少的字体，包括 Source Serif 4、更纱黑体 UI SC（常规、半粗）和 Cascadia Mono。' +
       '字体对所选安装范围内的其他应用也可用，卸载 Relay 时将保留。'
   else
     Result := Result + NewLine + NewLine + '缺少的字体仅安装在 Relay 目录。';

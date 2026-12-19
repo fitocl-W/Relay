@@ -1,7 +1,5 @@
 // 配色与字体。颜色由 Rust（src/theme.rs）按外观和主题色整体写入。
-// Source Serif 4 用于数字与西文，更纱黑体 UI SC 的中日韩文字回退由 main.rs 配置。
-
-import { Fonts } from "fonts.slint";
+// Source Serif 4 用于数字与西文，更纱黑体 UI SC 的中日韩文字回退由 src/fonts.rs 配置。
 
 export global Theme {
     in-out property <bool> dark;
@@ -37,10 +35,10 @@ export global Theme {
 
     out property <string> text-font: "Source Serif 4";
     in-out property <string> mono-font: "Cascadia Mono";
-    out property <string> display-font: Fonts.display;
-    out property <float> display-scale: Fonts.display-scale;
+    out property <string> display-font: text-font;
+    out property <float> display-scale: 1.08;
     // Source Serif 4 的字面基线下方留白占字号的 335 / 1000。
-    out property <float> display-descent: display-font == "Source Serif 4" ? 0.335 : 0.25;
+    out property <float> display-descent: 0.335;
     out property <length> caption-size: 12px;
     out property <length> body-size: 13px;
 }

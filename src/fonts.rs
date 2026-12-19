@@ -6,11 +6,15 @@ use std::path::{Path, PathBuf};
 
 const SERIF: &str = "Source Serif 4";
 const SARASA: &str = "Sarasa UI SC";
-const FILES: [&str; 3] = [
+const MONO: &str = "Cascadia Mono";
+// 顺序对应安装脚本中的位值 1、2、4、8。
+const FILES: [&str; 4] = [
     "SourceSerif4-Variable.ttf",
     "SarasaUiSC-Regular.ttf",
     "SarasaUiSC-SemiBold.ttf",
+    "CascadiaMono.ttf",
 ];
+type FontPaths = [Option<PathBuf>; FILES.len()];
 
 fn supports(face: &FontInfo, weight: f32) -> bool {
     face.style() == FontStyle::Normal
@@ -18,30 +22,38 @@ fn supports(face: &FontInfo, weight: f32) -> bool {
             || face.axes().iter().any(|a| a.tag.to_be_bytes() == *b"wght" && a.min <= weight && weight <= a.max))
 }
 
+// DirectWrite 返回的路径和 WINDIR 可能有不同的大小写或长路径前缀。
+// 仅在全机安装探测时解析实际路径，避免把用户目录的字体计入全机字体。
+fn in_system_font_dir(path: &Path, dir: &Path) -> bool {
+    match (path.canonicalize(), dir.canonicalize()) {
+        (Ok(file), Ok(root)) => file.starts_with(root),
+        _ => false,
+    }
+}
+
 // DirectWrite 的旧式字族名可能将 SemiBold 枚举为独立字族。
 // 取实际文件而非合成粗体，以免已有 Regular 却漏装 SemiBold。
-fn discover(fonts: &mut Collection, machine_only: bool) -> [Option<PathBuf>; 3] {
+fn discover(fonts: &mut Collection, machine_only: bool) -> FontPaths {
     let common = std::env::var_os("WINDIR").map(|p| PathBuf::from(p).join("Fonts"));
-    let mut found = [None, None, None];
-    for name in [SERIF, SARASA, "Sarasa UI SC SemiBold"] {
+    let mut found = FontPaths::default();
+    for name in [SERIF, SARASA, "Sarasa UI SC SemiBold", MONO] {
         let Some(family) = fonts.family_by_name(name) else { continue };
+        let targets: &[(usize, f32)] = match name {
+            SERIF => &[(0, 400.)],
+            MONO => &[(3, 400.)],
+            _ => &[(1, 400.), (2, 600.)],
+        };
         for face in family.fonts() {
             let SourceKind::Path(path) = face.source().kind() else { continue };
-            if machine_only && !common.as_ref().is_some_and(|dir| path.starts_with(dir)) {
+            if machine_only && !common.as_ref().is_some_and(|dir| in_system_font_dir(path, dir)) {
                 continue;
             }
             if !path.is_file() {
                 continue;
             }
-            if name == SERIF {
-                if supports(face, 400.) {
-                    found[0].get_or_insert_with(|| path.to_path_buf());
-                }
-            } else {
-                for (slot, weight) in [(1, 400.), (2, 600.)] {
-                    if supports(face, weight) {
-                        found[slot].get_or_insert_with(|| path.to_path_buf());
-                    }
+            for &(slot, weight) in targets {
+                if supports(face, weight) {
+                    found[slot].get_or_insert_with(|| path.to_path_buf());
                 }
             }
         }
@@ -49,16 +61,16 @@ fn discover(fonts: &mut Collection, machine_only: bool) -> [Option<PathBuf>; 3] 
     found
 }
 
-fn present_mask(found: &[Option<PathBuf>; 3]) -> i32 {
+fn present_mask(found: &FontPaths) -> i32 {
     found.iter().enumerate().fold(0, |mask, (i, path)| mask | (i32::from(path.is_some()) << i))
 }
 
-/// 64..71 为安装器协议的成功范围。低三位依次表示西文、中文正文、中文标题。
+/// 64..=79 为安装器协议的成功范围。低四位依次表示西文、中文正文、中文标题、等宽字体。
 pub fn status(machine_only: bool) -> i32 {
     64 + present_mask(&discover(&mut Collection::new(Default::default()), machine_only))
 }
 
-fn fill_missing(paths: &mut [Option<PathBuf>; 3], dir: &Path) {
+fn fill_missing(paths: &mut FontPaths, dir: &Path) {
     for (slot, name) in paths.iter_mut().zip(FILES) {
         if slot.is_none() {
             let candidate = dir.join(name);
@@ -69,13 +81,15 @@ fn fill_missing(paths: &mut [Option<PathBuf>; 3], dir: &Path) {
     }
 }
 
-fn use_paths(fonts: &mut Collection, paths: [Option<PathBuf>; 3]) {
-    let [serif, regular, semibold] = paths;
+fn use_paths(fonts: &mut Collection, paths: FontPaths) {
+    let [serif, regular, semibold, mono] = paths;
     // 按字体内的排印字族名重新归组，确保 400 和 600 能在同一字族中匹配。
     let mut files: Vec<_> = regular.into_iter().chain(semibold).collect();
     files.dedup();
-    if !fonts.family_by_name(SERIF).is_some_and(|f| f.fonts().iter().any(|face| supports(face, 400.))) {
-        files.extend(serif);
+    for (name, path) in [(SERIF, serif), (MONO, mono)] {
+        if !fonts.family_by_name(name).is_some_and(|f| f.fonts().iter().any(|face| supports(face, 400.))) {
+            files.extend(path);
+        }
     }
     fonts.load_fonts_from_paths(files);
     if let Some(sarasa) = fonts.family_by_name(SARASA) {
@@ -116,7 +130,7 @@ pub fn configure() {
         for bytes in data {
             fonts.register_fonts(fontique::Blob::new(Arc::new(bytes)), None);
         }
-        paths = [None, None, None];
+        paths = FontPaths::default();
     }
     use_paths(&mut fonts, paths);
 }
@@ -129,40 +143,55 @@ mod tests {
         Collection::new(fontique::CollectionOptions { system_fonts: false, shared: true, ..Default::default() })
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn machine_scope_uses_the_actual_font_directory() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR"));
+        let file = root.join("assets/fonts/CascadiaMono.ttf");
+        assert!(in_system_font_dir(&file, &root.join("ASSETS/FONTS")));
+        assert!(in_system_font_dir(&file.canonicalize().unwrap(), &root.join("assets/fonts")));
+        assert!(!in_system_font_dir(&file, &root.join("ui")));
+    }
+
     #[test]
     fn detects_each_installed_face_independently() {
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
-        for mask in 0..8 {
+        let all = (1 << FILES.len()) - 1;
+        for mask in 0..=all {
             let mut fonts = collection();
             let selected = FILES.iter().enumerate().filter(|(i, _)| mask & (1 << i) != 0);
             fonts.load_fonts_from_paths(selected.map(|(_, name)| dir.join(name)));
             let mut found = discover(&mut fonts, false);
             assert_eq!(present_mask(&found), mask);
             fill_missing(&mut found, &dir);
-            assert_eq!(present_mask(&found), 7);
+            assert_eq!(present_mask(&found), all);
+            use_paths(&mut fonts, found);
+            assert_eq!(present_mask(&discover(&mut fonts, false)), all);
         }
     }
 
     #[test]
     fn italic_only_family_does_not_hide_regular_file() {
-        let mut fonts = collection();
         let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts");
-        let bytes = std::fs::read(dir.join(FILES[0])).unwrap();
-        fonts.register_fonts(fontique::Blob::from(bytes), Some(fontique::FontInfoOverride {
-            style: Some(FontStyle::Italic), ..Default::default()
-        }));
-        assert!(fonts.family_by_name(SERIF).is_some());
-        let mut paths = discover(&mut fonts, false);
-        assert!(paths[0].is_none());
-        fill_missing(&mut paths, &dir);
-        use_paths(&mut fonts, paths);
-        assert_eq!(discover(&mut fonts, false)[0], Some(dir.join(FILES[0])));
+        for (slot, name) in [(0, SERIF), (3, MONO)] {
+            let mut fonts = collection();
+            let bytes = std::fs::read(dir.join(FILES[slot])).unwrap();
+            fonts.register_fonts(fontique::Blob::from(bytes), Some(fontique::FontInfoOverride {
+                style: Some(FontStyle::Italic), ..Default::default()
+            }));
+            assert!(fonts.family_by_name(name).is_some());
+            let mut paths = discover(&mut fonts, false);
+            assert!(paths[slot].is_none());
+            fill_missing(&mut paths, &dir);
+            use_paths(&mut fonts, paths);
+            assert_eq!(discover(&mut fonts, false)[slot], Some(dir.join(FILES[slot])));
+        }
     }
 
     #[test]
     fn mapped_paths_keep_both_weights_and_the_variable_serif() {
         let mut fonts = collection();
-        let mut files = [None, None, None];
+        let mut files = FontPaths::default();
         fill_missing(&mut files, &Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/fonts"));
         use_paths(&mut fonts.clone(), files.clone());
         assert_eq!(discover(&mut fonts, false), files);
