@@ -15,7 +15,14 @@ pub const RANGES: [u32; 3] = [60, 600, 3600];
 
 fn axis_steps() -> Vec<f64> {
     let mut steps: Vec<f64> = [16.0, 32.0, 64.0, 128.0, 256.0, 512.0].iter().map(|k| k * 1024.0).collect();
-    steps.extend([1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0, 150.0, 200.0, 300.0, 500.0, 1000.0].iter().map(|m| m * MB));
+    steps.extend(
+        [
+            1.0, 2.0, 3.0, 5.0, 8.0, 10.0, 15.0, 20.0, 25.0, 30.0, 40.0, 50.0, 75.0, 100.0, 150.0, 200.0, 300.0, 500.0,
+            1000.0,
+        ]
+        .iter()
+        .map(|m| m * MB),
+    );
     steps
 }
 
@@ -32,7 +39,13 @@ fn axis_text(value: f64) -> String {
         let s = if v >= 10.0 { format!("{v:.1}") } else { format!("{v:.2}") };
         s.trim_end_matches('0').trim_end_matches('.').to_string()
     };
-    if value >= MB { format!("{}M", fmt(value / MB)) } else { format!("{}K", fmt(value / 1024.0)) }
+    if value >= MB * 1024. {
+        format!("{}G", fmt(value / MB / 1024.))
+    } else if value >= MB {
+        format!("{}M", fmt(value / MB))
+    } else {
+        format!("{}K", fmt(value / 1024.0))
+    }
 }
 
 /// 单调三次插值：曲线平滑且不会冲过数据点
@@ -345,7 +358,8 @@ impl ChartState {
                 format!("{}–{} 均值", clock_text(q.first), clock_text(q.last))
             } else {
                 clock_text(q.last)
-            }.into();
+            }
+            .into();
             data.tip_down = format!("下载 {}", fmt_rate(q.down)).into();
             data.tip_up = format!("上传 {}", fmt_rate(q.up)).into();
         }
@@ -359,7 +373,8 @@ impl ChartState {
 }
 
 // ====================================================================== 今日去向
-pub const SERVER_COLORS: [&str; 8] = ["#2f6bf0", "#14a39a", "#8b5cf6", "#f08a24", "#e0457b", "#0ea5e9", "#5b6b8c", "#65a30d"];
+pub const SERVER_COLORS: [&str; 8] =
+    ["#2f6bf0", "#14a39a", "#8b5cf6", "#f08a24", "#e0457b", "#0ea5e9", "#5b6b8c", "#65a30d"];
 pub const OTHER_COLOR: &str = "#a3a29e";
 
 pub struct StackInput {
@@ -459,10 +474,12 @@ pub fn daily(values: &[(String, f64)], w: f32, h: f32, hover_x: Option<f32>) -> 
     let bw = ((w - gap * (n - 1.0)) / n).max(1.0);
     let peak = values.iter().map(|v| v.1).fold(0.0, f64::max) * 1.1;
     let peak = if peak > 0.0 { peak } else { 1.0 };
-    let hovered = hover_x.and_then(|hx| (0..values.len()).find(|&i| {
-        let x = i as f32 * (bw + gap);
-        hx >= x - 3.0 && hx <= x + bw + 3.0
-    }));
+    let hovered = hover_x.and_then(|hx| {
+        (0..values.len()).find(|&i| {
+            let x = i as f32 * (bw + gap);
+            hx >= x - 3.0 && hx <= x + bw + 3.0
+        })
+    });
     let bars: Vec<DayBar> = values
         .iter()
         .enumerate()
@@ -649,9 +666,9 @@ mod tests {
     #[test]
     fn overflow_legend_keeps_all_names_in_order_and_balances_rows() {
         let color = Color::from_rgb_u8(25, 120, 220);
-        let mut inputs: Vec<_> = (0..14).map(|i| StackInput {
-            name: format!("计算中心长名称服务器节点-{i:02}"), bytes: 2. * MB, color,
-        }).collect();
+        let mut inputs: Vec<_> = (0..14)
+            .map(|i| StackInput { name: format!("计算中心长名称服务器节点-{i:02}"), bytes: 2. * MB, color })
+            .collect();
         let out = stack(&inputs, 700., color, None);
         assert_eq!((out.legend1.len(), out.legend2.len()), (7, 7));
         for (item, original) in out.legend1.iter().chain(&out.legend2).zip(&inputs) {

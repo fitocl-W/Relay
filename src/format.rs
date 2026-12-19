@@ -2,22 +2,32 @@
 
 pub const MB: f64 = 1024.0 * 1024.0;
 
-/// (数值, 单位)：B/s → KB/s → MB/s
+/// 按二进制单位换算。临近下一单位时先考虑舍入，避免显示 1024.0 KB。
+fn split_measurement(value: f64, rate: bool) -> (String, String) {
+    const UNITS: [&str; 7] = ["B", "KB", "MB", "GB", "TB", "PB", "EB"];
+    let mut v = if value.is_finite() && value > 0.0 { value } else { 0.0 };
+    let mut i = 0;
+    while i + 1 < UNITS.len() {
+        let boundary = if i == 0 {
+            1023.5
+        } else if rate {
+            1000.0
+        } else {
+            1023.95
+        };
+        if v < boundary {
+            break;
+        }
+        v /= 1024.0;
+        i += 1;
+    }
+    let text = if i == 0 || (rate && v >= 100.) { format!("{v:.0}") } else { format!("{v:.1}") };
+    let unit = UNITS[i];
+    (text, if rate { format!("{unit}/s") } else { unit.into() })
+}
+
 pub fn split_rate(value: f64) -> (String, String) {
-    if value == 0.0 {
-        return ("0".into(), "B/s".into());
-    }
-    if value >= 1000.0 * 1024.0 {
-        let mb = value / MB;
-        let text = if mb < 100.0 { format!("{mb:.1}") } else { format!("{mb:.0}") };
-        return (text, "MB/s".into());
-    }
-    if value >= 1024.0 {
-        let kb = value / 1024.0;
-        let text = if value < 100.0 * 1024.0 { format!("{kb:.1}") } else { format!("{kb:.0}") };
-        return (text, "KB/s".into());
-    }
-    (format!("{value:.0}"), "B/s".into())
+    split_measurement(value, true)
 }
 
 pub fn fmt_rate(value: f64) -> String {
@@ -25,20 +35,8 @@ pub fn fmt_rate(value: f64) -> String {
     format!("{v} {u}")
 }
 
-/// (数值, 单位)：B → KB → MB → GB
 pub fn split_bytes(value: f64) -> (String, String) {
-    if value == 0.0 {
-        return ("0".into(), "B".into());
-    }
-    let mut value = value;
-    for unit in ["B", "KB", "MB", "GB"] {
-        if value < 1024.0 || unit == "GB" {
-            let text = if unit == "B" { format!("{value:.0}") } else { format!("{value:.1}") };
-            return (text, unit.into());
-        }
-        value /= 1024.0;
-    }
-    unreachable!()
+    split_measurement(value, false)
 }
 
 pub fn fmt_bytes(value: f64) -> String {
@@ -69,6 +67,15 @@ mod tests {
             assert_eq!(fmt_bytes(zero), "0 B");
             assert_eq!(fmt_rate(zero), "0 B/s");
         }
+    }
+
+    #[test]
+    fn rounded_values_switch_units_before_the_label_overflows() {
+        assert_eq!(fmt_rate(1023.9), "1.0 KB/s");
+        assert_eq!(fmt_bytes(MB - 1.), "1.0 MB");
+        assert_eq!(fmt_bytes(20. * MB * MB), "20.0 TB");
+        assert_eq!(fmt_rate(2. * MB * 1024.), "2.0 GB/s");
+        assert_eq!(fmt_bytes(u64::MAX as f64), "16.0 EB");
     }
 
     #[test]

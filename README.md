@@ -4,6 +4,8 @@
 
 <p align="center">通过 SSH 反向端口转发，让服务器借用本机代理上网。</p>
 
+> 本文对应 **4.1.1 本地开发版**，尚未发布。[GitHub Releases](https://github.com/fitocl-W/Relay/releases) 仍为 **4.0.2**。4.0.2 不校验 SSH 主机密钥，保存的服务器密码为明文。
+
 ![Relay 总览](docs/images/overview.png)
 
 ## 功能
@@ -12,34 +14,48 @@
 - 自动检测本机代理（7890 / 7897 / 1080 / 10808 / 10809），生成服务器上用的 `export` 命令
 - 实时网速、延迟和流量统计
 - 服务器保存在 `~/.ssh/config`，与命令行 `ssh` 共用
+- 核验服务器身份，支持密码、私钥文件和 SSH Agent 登录
+- 创建密钥、批量部署公钥、验证登录和轮换密钥
 - 浅色 / 深色模式，可收进系统托盘
 
 ## 安装
 
-- **Windows 10 / 11（64 位）**：在 [Releases](https://github.com/fitocl-W/Relay/releases) 下载 `RelaySetup-<版本>.exe` 安装。可以选择安装位置，也能直接升级旧版。
-- **macOS（Apple 芯片）**：暂不提供安装包，请[自行编译](#从源码构建)。
+- **Windows 10 / 11（64 位）** 可运行本地构建的 `RelaySetup-4.1.1.exe` 覆盖升级。升级前请加密备份 `~/.ssh`，包括配置、主机记录和密钥。
+- **macOS（Apple 芯片）** 请[自行编译](#从源码构建)。4.1.1 尚未在 macOS 实机验证。
 
 ## 使用
 
 1. 打开本机的代理软件，在 Relay「设置」中确认本地代理显示「可用」。
-2. 添加服务器并打开开关。密码留空时，使用 `~/.ssh` 下的 `id_ed25519` / `id_ecdsa` / `id_rsa` 私钥。
-3. 复制「环境变量命令」，在服务器终端执行：
+2. 添加服务器，选择「自动」「密码」或「SSH 密钥」，打开连接开关。「自动」优先读取匹配的 `IdentityFile` 中首个存在的文件，未指定时尝试本机默认密钥。设置 `IdentityFile none` 且未提供其他路径时，请显式选择身份。升级后，已保存密码的服务器沿用密码登录。
+3. 首次遇到未知主机时，通过管理员或服务器控制台核对完整的 SHA256 指纹，确认后写入 `~/.ssh/known_hosts`。密钥变更或已撤销时，Relay 会阻止连接。请先核实原因，勿直接删除记录。
+4. 连接后复制「环境变量命令」，在服务器终端执行。
 
    ```bash
    export http_proxy=http://127.0.0.1:10801 https_proxy=http://127.0.0.1:10801 all_proxy=socks5://127.0.0.1:10801
    ```
 
-设置保存在 `~/.ssh/relay.json`，不写注册表；卸载时不会删除。
+如果运行期间其他编辑器修改了 SSH 配置，请重启 Relay 重新载入。Relay 会暂停基于旧配置的编辑、删除和新登录，流量统计仍可单独保存。
 
-## 安全说明
+代理探测在本机执行。HTTP 测试要求代理能把 CONNECT 请求转到本机临时回环端口，不需要外网。若代理策略拒绝回环目标，HTTP 功能可能无法识别。SOCKS5 检测单独进行。
 
-- 密码以明文保存在 `~/.ssh/relay.json`，建议使用密钥登录。
-- 目前不校验服务器主机密钥（`known_hosts`），在不可信的网络中有中间人风险。
+## 密钥登录
+
+1. **选择身份**　在「设置 → 管理密钥」查看本机密钥，选择已有私钥，或创建带口令的 Ed25519 密钥。也可先将密钥加载到 OpenSSH Agent，再按指纹选择身份。使用 Agent 时需保持服务可用。
+2. **部署并验证**　编辑服务器，选择「SSH 密钥」。已有授权可直接「验证并保存」。需要添加授权时，核对账号和公钥指纹，点「部署并验证」。Relay 只向目标账号追加公钥，再用新身份单独登录验证。验证成功后再移除已保存的密码。
+3. **批量部署与轮换**　在密钥详情中查看关联服务器，勾选目标并逐台查看结果。「开始轮换」会创建新密钥并逐台验证，保留旧授权。确认新密钥可独立登录后，再手动清退远端旧公钥。解除关联不会删除本地密钥或撤销远端授权。
+
+自动部署仅适用于你有权管理的 Linux 账号。服务器需允许公钥登录并能运行 Python 3。操作前请备份远端的 `~/.ssh/authorized_keys`。若授权由管理员统一管理，请使用「复制公钥」交由管理员配置。停止批量部署只会跳过后续服务器，已追加的公钥不会自动回滚。
+
+## 凭据与安全
+
+- 默认配置下，服务器密码保存在 Windows 凭据管理器或 macOS 钥匙串。`~/.ssh/relay.json` 记录凭据引用、密钥关联、设置和流量，卸载时保留。仅复制该文件不能迁移密码。
+- 首次运行会尝试迁移 `relay.json` 中的旧密码。系统凭据写入或校验失败时保留原文件，不回退到明文保存。旧版 `tunnel_manager.json` 只读导入，不会清除其中的明文。确认迁移成功后，请妥善处理旧文件和备份，避免用旧版重新保存密码。
+- 私钥留在本机，可选择仅在本次运行期间保持解锁。私钥口令和部署时临时输入的密码不写入配置。使用 `RELAY_SSH_DIR` 指定测试目录时，Relay 隔离系统凭据，不持久化新密码。
 - 在多人共用的服务器上，其他账号也能连接转发端口、使用你的代理。只在需要时连接即可降低风险。
 
 ## 从源码构建
 
-需要 Rust 1.88 或更新版本。
+需要 Rust 1.96 或更新版本，建议使用当前稳定版。
 
 ```powershell
 # Windows：另需 VS 2022 C++ 生成工具、PowerShell 7 和 Inno Setup 6
@@ -50,6 +66,19 @@ scripts\build-windows.ps1        # 生成 dist\RelaySetup-<版本>.exe
 # macOS（Apple 芯片）：自动检查环境、编译并打包，生成的程序供本机使用
 bash scripts/build-macos.sh
 ```
+
+## 回归测试
+
+在 PowerShell 执行以下命令。端到端测试需要带 Paramiko 的 Python，设置 RELAY_TEST_PYTHON 后才会实际连接本机模拟服务器。Linux 文件测试使用独立临时目录，不接触登录用户的 SSH 文件。
+
+```powershell
+$env:RELAY_TEST_PYTHON = (Get-Command python.exe).Source
+cargo test --locked --release -- --nocapture
+cargo test --locked --release -p i-slint-renderer-software --lib
+cargo clippy --locked --all-targets --all-features --no-deps -- -D warnings
+```
+
+在 Linux 或 WSL 中可单独运行 `python3 -I -B tests/authorized_keys_test.py`。
 
 ## 许可证
 

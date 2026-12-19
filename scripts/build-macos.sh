@@ -69,15 +69,20 @@ if ! command -v cargo > /dev/null 2>&1; then
     . "${HOME}/.cargo/env"
 fi
 
-# 代码用到了 Rust 1.88 起才支持的语法
-RUST_MINOR="$(rustc --version | awk '{print $2}' | cut -d. -f2)"
-if [ "${RUST_MINOR}" -lt 88 ]; then
+# 以项目声明和当前依赖要求为准。保留 macOS 自带 Bash 3.2 的兼容性。
+MIN_RUST="$(sed -n 's/^rust-version = "\([^"]*\)"/\1/p' Cargo.toml | head -n 1)"
+check_rust() {
+    rustc --version | awk -v minimum="$MIN_RUST" '{
+        split($2, current, "[.]"); split(minimum, want, "[.]")
+        exit !(current[1]+0 > want[1]+0 || (current[1]+0 == want[1]+0 && current[2]+0 >= want[2]+0))
+    }'
+}
+if ! check_rust; then
     if command -v rustup > /dev/null 2>&1; then
         step "Rust 版本过旧（$(rustc --version)），正在更新"
         rustup update stable
-    else
-        fail "需要 Rust 1.88 或更新版本，当前是 $(rustc --version)"
     fi
+    check_rust || fail "需要 Rust $MIN_RUST 或更新版本，当前是 $(rustc --version)"
 fi
 echo "$(rustc --version)"
 

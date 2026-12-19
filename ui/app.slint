@@ -1,6 +1,9 @@
 // 主窗口与托盘图标。
 
 import { Palette, ScrollView } from "std-widgets.slint";
+import { Identity, IdentityRow, TargetRow } from "access.slint";
+import { IdentityDialog } from "identity.slint";
+export { Identity, IdentityRow, TargetRow }
 import { Theme } from "theme.slint";
 import { NavItem, SearchField, ServerItem, ServerRow, Toast, CaptionButtons } from "widgets.slint";
 import { ChartData, StackPart, LegendItem, DailyData } from "charts.slint";
@@ -177,7 +180,7 @@ export component AppWindow inherits Window {
     // Ctrl+N 添加服务器；Ctrl+F / Ctrl+K 搜索（macOS 用 ⌘）
     keys := FocusScope {
         key-pressed(event) => {
-            if (root.sd-open || root.cf-open || root.st-open) { return reject; }
+            if (root.sd-open || root.cf-open || root.st-open || Identity.page != "") { return reject; }
             if (event.modifiers.control || event.modifiers.meta) {
                 if (event.text == "n" || event.text == "N") {
                     root.add-server();
@@ -334,6 +337,7 @@ export component AppWindow inherits Window {
     }
 
     if root.sd-open: ServerDialog {
+        visible: Identity.page == "";
         editing: root.sd-editing;
         alias <=> root.sd-alias;
         host <=> root.sd-host;
@@ -345,12 +349,14 @@ export component AppWindow inherits Window {
         cancel => { root.sd-cancel(); }
     }
     if root.cf-open: ConfirmDialog {
+        visible: Identity.page == "";
         title: root.cf-title;
         message: root.cf-message;
         confirm => { root.cf-confirm(); }
         cancel => { root.cf-cancel(); }
     }
     if root.st-open: SettingsDialog {
+        visible: Identity.page == "";
         proxy-text: root.st-proxy-text;
         proxy-state: root.st-proxy-state;
         base-port <=> root.st-base-port;
@@ -367,6 +373,8 @@ export component AppWindow inherits Window {
         dismiss => { root.st-open = false; }
         done => { root.st-done(); }
     }
+
+    if Identity.page != "": IdentityDialog { }
 
     // 设置中的写入反馈也需要在遮罩上方可见。
     Toast {

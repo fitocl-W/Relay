@@ -1,5 +1,6 @@
 // 页面：总览、服务器详情。布局与 Python 版 3.3.4 一致。
 
+import { Identity } from "access.slint";
 import { ScrollView } from "std-widgets.slint";
 import { Theme } from "theme.slint";
 import { Card, CardHead, StatePill, Segmented, Switch, Button, IconButton, StatsRow, CodeBox, KvRow, ActionRow } from "widgets.slint";
@@ -468,7 +469,10 @@ export component ServerPage inherits VerticalLayout {
                     padding-top: 20px;
                     padding-bottom: 14px;
                     spacing: 2px;
-                    CardHead { title: "操作"; }
+                    CardHead {
+                        title: "操作";
+                        Button { kind: "link"; text: Identity.key-mode ? "管理密钥" : "配置密钥登录"; clicked => { Identity.action("setup", -1); } }
+                    }
                     Rectangle { height: 6px; }
                     ActionRow {
                         title: "打开终端";
@@ -478,7 +482,7 @@ export component ServerPage inherits VerticalLayout {
                         clicked => { root.terminal(); }
                     }
                     ActionRow {
-                        title: "复制密码";
+                        title: Identity.key-action;
                         icon: "key";
                         tone: "orange";
                         clicked => { root.copy-password(); }

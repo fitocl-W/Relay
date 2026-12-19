@@ -116,7 +116,13 @@ fn dark() -> Palette {
 }
 
 /// 浅色彩色主题：底色、文字、填充都带上主题色。ink 为 "r,g,b"。
-fn tinted(content: &'static str, content2: &'static str, label: &'static str, ink: &str, accent: &'static str) -> Palette {
+fn tinted(
+    content: &'static str,
+    content2: &'static str,
+    label: &'static str,
+    ink: &str,
+    accent: &'static str,
+) -> Palette {
     Palette {
         soft_tiles: true,
         content,
@@ -221,7 +227,11 @@ pub fn apply(ui: &AppWindow, p: &Palette) {
 /// 卡片底色（不透明），用于斜纹横条的浅色底
 pub fn card_color(p: &Palette) -> Color {
     let c = color(p.group);
-    if c.alpha() == 255 { c } else { mix(color(p.content), Color::from_rgb_u8(c.red(), c.green(), c.blue()), c.alpha() as f32 / 255.0) }
+    if c.alpha() == 255 {
+        c
+    } else {
+        mix(color(p.content), Color::from_rgb_u8(c.red(), c.green(), c.blue()), c.alpha() as f32 / 255.0)
+    }
 }
 
 pub fn mix_colors(a: Color, b: Color, f: f32) -> Color {

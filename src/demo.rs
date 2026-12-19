@@ -60,7 +60,9 @@ pub struct Traffic {
 /// 流量统计：在线的服务器今天流量多，其余少量；最近 13 天每天 1.5–14 GB，偶尔很少
 pub fn traffic(aliases: &[String], online: &[bool]) -> Traffic {
     let mut rng = fastrand::Rng::with_seed(7);
-    let days = (1..=13).map(|back| if back % 6 == 0 { (0.3 * GB) as u64 } else { (rng.f64() * 12.5 * GB + 1.5 * GB) as u64 }).collect();
+    let days = (1..=13)
+        .map(|back| if back % 6 == 0 { (0.3 * GB) as u64 } else { (rng.f64() * 12.5 * GB + 1.5 * GB) as u64 })
+        .collect();
     let mut k = 0;
     let per_server: Vec<(u64, u64)> = aliases
         .iter()
@@ -79,8 +81,10 @@ pub fn traffic(aliases: &[String], online: &[bool]) -> Traffic {
     Traffic { days, per_server, total }
 }
 
+type HistoryPoint = (Vec<(f64, f64)>, f64, f64);
+
 /// 过去 1 小时的历史：每秒 (各服务器的 (下载, 上传), 下载合计, 上传合计)。online[i] 为第 i 台是否在线
-pub fn history(online: &[bool]) -> Vec<(Vec<(f64, f64)>, f64, f64)> {
+pub fn history(online: &[bool]) -> Vec<HistoryPoint> {
     (0..3600)
         .map(|t| {
             let mut k = 0;

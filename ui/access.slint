@@ -1,0 +1,42 @@
+// 对话框使用公开信息和临时表单值。密钥文件及凭据由 Rust 管理。
+export struct IdentityRow {
+    name: string, detail: string, fingerprint: string, badge: string, agent: bool, usable: bool,
+}
+export struct TargetRow {
+    title: string, address: string, state: string, checked: bool, tone: string,
+}
+export global Identity {
+    in-out property <string> page;
+    in-out property <string> heading;
+    in-out property <string> subtitle;
+    in-out property <string> message;
+    in-out property <string> issue;
+    in-out property <string> key-name;
+    in-out property <string> key-meta;
+    in-out property <string> fingerprint;
+    in-out property <string> path;
+    in-out property <string> secret;
+    in-out property <string> repeat;
+    in-out property <string> name;
+    in-out property <string> agent-note;
+    in-out property <string> selection;
+    in-out property <string> confirm-label;
+    in-out property <string> edit-name;
+    in-out property <string> edit-meta;
+    in-out property <string> linked;
+    in-out property <bool> need-password;
+    in-out property <int> method;
+    in-out property <bool> choosing;
+    in-out property <bool> busy;
+    in-out property <bool> done;
+    in-out property <bool> key-mode;
+    in-out property <string> key-action;
+    in-out property <bool> is-agent;
+    in-out property <bool> can-use;
+    in-out property <bool> has-password;
+    in-out property <bool> saved-key;
+    in-out property <bool> remember;
+    in-out property <[IdentityRow]> items;
+    in-out property <[TargetRow]> targets;
+    callback action(string, int);
+}

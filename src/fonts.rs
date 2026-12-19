@@ -1,19 +1,15 @@
 //! Windows 版由安装器提供缺少的完整字体。启动时按文件路径映射，
 //! 避免复制或解压整份中文字体到进程的私有堆。
-use slint::fontique_012::{fontique, shared_collection};
 use fontique::{Collection, FontInfo, FontStyle, FontWeight, GenericFamily, SourceKind};
+use slint::fontique_012::{fontique, shared_collection};
 use std::path::{Path, PathBuf};
 
 const SERIF: &str = "Source Serif 4";
 const SARASA: &str = "Sarasa UI SC";
 const MONO: &str = "Cascadia Mono";
 // 顺序对应安装脚本中的位值 1、2、4、8。
-const FILES: [&str; 4] = [
-    "SourceSerif4-Variable.ttf",
-    "SarasaUiSC-Regular.ttf",
-    "SarasaUiSC-SemiBold.ttf",
-    "CascadiaMono.ttf",
-];
+const FILES: [&str; 4] =
+    ["SourceSerif4-Variable.ttf", "SarasaUiSC-Regular.ttf", "SarasaUiSC-SemiBold.ttf", "CascadiaMono.ttf"];
 type FontPaths = [Option<PathBuf>; FILES.len()];
 
 fn supports(face: &FontInfo, weight: f32) -> bool {
@@ -140,7 +136,7 @@ mod tests {
     use super::*;
 
     fn collection() -> Collection {
-        Collection::new(fontique::CollectionOptions { system_fonts: false, shared: true, ..Default::default() })
+        Collection::new(fontique::CollectionOptions { system_fonts: false, shared: true })
     }
 
     #[cfg(windows)]
@@ -176,9 +172,10 @@ mod tests {
         for (slot, name) in [(0, SERIF), (3, MONO)] {
             let mut fonts = collection();
             let bytes = std::fs::read(dir.join(FILES[slot])).unwrap();
-            fonts.register_fonts(fontique::Blob::from(bytes), Some(fontique::FontInfoOverride {
-                style: Some(FontStyle::Italic), ..Default::default()
-            }));
+            fonts.register_fonts(
+                fontique::Blob::from(bytes),
+                Some(fontique::FontInfoOverride { style: Some(FontStyle::Italic), ..Default::default() }),
+            );
             assert!(fonts.family_by_name(name).is_some());
             let mut paths = discover(&mut fonts, false);
             assert!(paths[slot].is_none());

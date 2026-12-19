@@ -3,11 +3,12 @@
 use std::cell::RefCell;
 use std::collections::{HashMap, VecDeque};
 use std::rc::Rc;
-use std::sync::{Arc, OnceLock};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 mod accounting;
+mod identity;
 use accounting::{recent_peak, traffic_shares};
 
 use relay::config::{APPEARANCES, CLOSE_ACTIONS, ConfigStore, ServerProfile, today_str};
@@ -18,8 +19,8 @@ use slint::{CloseRequestResponse, ComponentHandle, Model, ModelRc, SharedString,
 use crate::charts::{self, ChartState, OTHER_COLOR, RANGES, SERVER_COLORS, Sample, StackInput};
 use crate::format::{fmt_duration, fmt_rate, split_bytes, split_rate};
 use crate::{
-    AppWindow, CommandItem, DailyData, DayBar, LegendItem, OverviewData, RelayTray, ServerData, ServerRow,
-    SpeedData, StackPart, platform, theme,
+    AppWindow, CommandItem, DailyData, DayBar, LegendItem, OverviewData, RelayTray, ServerData, ServerRow, SpeedData,
+    StackPart, platform, theme,
 };
 
 const RETRY_MIN: u64 = 5;
@@ -73,7 +74,7 @@ fn strings(values: &[String]) -> Vec<SharedString> {
 // ====================================================================== 事件（后台线程 → 界面线程）
 pub enum Event {
     Connected { alias: String, token: u64, tunnel: Tunnel },
-    Failed { alias: String, token: u64, message: String, auth_denied: bool },
+    Failed { alias: String, token: u64, error: relay::tunnel::TunnelError, retry: Option<relay::tunnel::Access> },
     Closed { alias: String, token: u64 },
     Proxy(Option<LocalProxy>),
     Show,
@@ -193,12 +194,16 @@ impl ServerState {
         self.retry_at = 0.;
         self.rate_up = 0.;
         self.rate_down = 0.;
-        if let Some(stats) = &self.pending_stats { stats.seal(); }
+        if let Some(stats) = &self.pending_stats {
+            stats.seal();
+        }
         if let Some(task) = self.pending_task.take() {
             task.abort();
         }
         if let Some(link) = &self.link {
-            if let Some(t) = &link.tunnel { t.stop(); }
+            if let Some(t) = &link.tunnel {
+                t.stop();
+            }
             link.stats.seal();
         }
     }
@@ -294,6 +299,7 @@ pub struct App {
     sv_chart: ChartState,
     stack_hover: Option<f32>,
     daily_hover: Option<f32>,
+    keys: identity::Manager,
     editing: Option<String>, // 编辑服务器对话框：原名称；None 为添加
     confirm_alias: Option<String>,
     palette: theme::Palette,
@@ -307,8 +313,15 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(ui: AppWindow, tray: RelayTray, store: ConfigStore, runtime: tokio::runtime::Handle, demo: bool) -> Self {
-        let servers: HashMap<String, ServerProfile> = store.load_servers().into_iter().map(|p| (p.alias.clone(), p)).collect();
+    pub fn new(
+        ui: AppWindow,
+        tray: RelayTray,
+        store: ConfigStore,
+        runtime: tokio::runtime::Handle,
+        demo: bool,
+    ) -> Self {
+        let servers: HashMap<String, ServerProfile> =
+            store.load_servers().into_iter().map(|p| (p.alias.clone(), p)).collect();
         let states = servers
             .keys()
             .map(|a| {
@@ -342,6 +355,7 @@ impl App {
             sv_chart: ChartState::default(),
             stack_hover: None,
             daily_hover: None,
+            keys: identity::Manager::default(),
             editing: None,
             confirm_alias: None,
             palette: theme::palette(false, "default"),
@@ -363,7 +377,15 @@ impl App {
         app.apply_theme();
         app.update_tray();
         app.rebuild_servers();
-        if let Some(message) = app.store.startup_error() { app.error(&message); }
+        if let Some(message) = app.store.startup_error() {
+            app.error(&message);
+        } else if !demo {
+            match app.store.migrate_passwords() {
+                Ok(n) if n > 0 => app.toast(&format!("已将 {n} 个密码移至系统凭据库")),
+                Err(e) => app.error(&format!("密码迁移失败，原设置已保留：{e}")),
+                _ => {}
+            }
+        }
         app
     }
 
@@ -383,7 +405,7 @@ impl App {
     fn handle(&mut self, event: Event) {
         match event {
             Event::Connected { alias, token, tunnel } => self.on_connected(&alias, token, tunnel),
-            Event::Failed { alias, token, message, auth_denied } => self.on_failed(&alias, token, message, auth_denied),
+            Event::Failed { alias, token, error, retry } => self.connection_error(&alias, token, error, retry),
             Event::Closed { alias, token } => self.on_closed(&alias, token),
             Event::Proxy(result) => self.on_proxy(result),
             Event::Show => self.show_window(),
@@ -413,6 +435,10 @@ impl App {
     }
 
     fn connect(&mut self, alias: &str) {
+        self.connect_trusted(alias, None);
+    }
+
+    fn connect_trusted(&mut self, alias: &str, retry: Option<relay::tunnel::Access>) {
         let Some(profile) = self.servers.get(alias).cloned() else { return };
         let Some(st) = self.states.get_mut(alias) else { return };
         if !st.desired || st.connecting || st.link.is_some() || self.closing {
@@ -425,6 +451,22 @@ impl App {
             schedule_retry(st);
             return;
         }
+        if let Err(e) = self.store.check_ssh_current() {
+            st.fail(e.to_string(), true);
+            self.refresh_all();
+            return;
+        }
+        let access = match retry.map_or_else(|| self.connect_access(&profile), Ok) {
+            Ok(a) => a,
+            Err(message) => {
+                if let Some(st) = self.states.get_mut(alias) {
+                    st.fail(message, true);
+                }
+                self.refresh_all();
+                return;
+            }
+        };
+        let st = self.states.get_mut(alias).unwrap();
         st.connecting = true;
         let token = next_attempt();
         st.token = token;
@@ -432,7 +474,6 @@ impl App {
             st.status = Status::Busy;
             st.message = "正在连接…".into();
         }
-        let password = self.store.password(alias);
         let base = self.store.base_port();
         let preferred = self.store.last_port(alias);
         let local = self.proxy_port.clone();
@@ -442,9 +483,12 @@ impl App {
         let task = self.runtime.spawn(async move {
             let closed_alias = alias.clone();
             let on_closed = move |_reason: String| post(Event::Closed { alias: closed_alias, token });
-            match Tunnel::start_with_stats(&profile, &password, local, base, preferred, stats, on_closed).await {
+            match Tunnel::start_with_stats(&profile, &access, local, base, preferred, stats, on_closed).await {
                 Ok(tunnel) => post(Event::Connected { alias, token, tunnel }),
-                Err(e) => post(Event::Failed { alias, token, auth_denied: e.is_auth_denied(), message: e.0 }),
+                Err(error) => {
+                    let retry = error.untrusted_fingerprint().is_some().then_some(access);
+                    post(Event::Failed { alias, token, error, retry });
+                }
             }
         });
         st.pending_task = Some(task.abort_handle());
@@ -530,7 +574,11 @@ impl App {
                 .states
                 .iter()
                 .filter(|(_, st)| {
-                    st.desired && st.status == Status::Err && st.link.is_none() && !st.connecting && st.message == NO_PROXY
+                    st.desired
+                        && st.status == Status::Err
+                        && st.link.is_none()
+                        && !st.connecting
+                        && st.message == NO_PROXY
                 })
                 .map(|(a, _)| a.clone())
                 .collect();
@@ -604,7 +652,8 @@ impl App {
         }
         if self.current.is_empty() {
             let hover = ui.get_ov_chart_hovering().then(|| ui.get_ov_chart_pointer());
-            let data = self.ov_chart.frame(now, &self.ov_hist, ui.get_ov_chart_width(), ui.get_ov_chart_height(), hover);
+            let data =
+                self.ov_chart.frame(now, &self.ov_hist, ui.get_ov_chart_width(), ui.get_ov_chart_height(), hover);
             ui.set_ov_chart(data);
         } else {
             let empty = VecDeque::new();
@@ -650,6 +699,7 @@ impl App {
         let changed = key != self.current;
         self.current = key.to_string();
         self.ui.set_current(key.into());
+        self.update_identity_hint();
         if !key.is_empty() {
             if changed {
                 self.sv_chart.reset();
@@ -743,7 +793,12 @@ impl App {
             let color = theme::color(alias.as_ref().and_then(|key| colors.get(key)).copied().unwrap_or(OTHER_COLOR));
             inputs.push(StackInput { name: alias.unwrap_or_else(|| "其他".into()), bytes: bytes as f64, color });
         }
-        let out = charts::stack(&inputs, self.ui.get_stack_width().max(1.0), theme::card_color(&self.palette), self.stack_hover);
+        let out = charts::stack(
+            &inputs,
+            self.ui.get_stack_width().max(1.0),
+            theme::card_color(&self.palette),
+            self.stack_hover,
+        );
         sync_model(&self.models.stack, out.parts);
         sync_model(&self.models.legend1, out.legend1);
         sync_model(&self.models.legend2, out.legend2);
@@ -751,7 +806,7 @@ impl App {
     }
 
     pub fn stack_pointer(&mut self, x: f32, y: f32) {
-        self.stack_hover = (x >= 0.0 && y >= 0.0 && y <= 28.0).then_some(x);
+        self.stack_hover = (x >= 0.0 && (0.0..=28.0).contains(&y)).then_some(x);
         self.refresh_overview();
     }
 
@@ -767,7 +822,12 @@ impl App {
             })
             .collect();
         values.push((today.format("%m-%d").to_string(), self.today_bytes as f64));
-        let (data, bars) = charts::daily(&values, self.ui.get_daily_width().max(1.0), self.ui.get_daily_height().max(1.0), self.daily_hover);
+        let (data, bars) = charts::daily(
+            &values,
+            self.ui.get_daily_width().max(1.0),
+            self.ui.get_daily_height().max(1.0),
+            self.daily_hover,
+        );
         sync_model(&self.models.bars, bars);
         let data = DailyData { bars: ModelRc::from(self.models.bars.clone()), ..data };
         if self.ui.get_daily() != data {
@@ -797,11 +857,14 @@ impl App {
         let alias = self.current.clone();
         let (Some(st), Some(profile)) = (self.states.get(&alias), self.servers.get(&alias)) else { return };
         let link = st.online();
+        self.update_key_action(link);
         let latency = link.and_then(|l| l.stats.latency_ms());
         let unavailable = link.is_some() && self.proxy_kind().is_none();
         let (status, status_color) = if unavailable {
             ("SSH 已连接，本地代理不可用".to_string(), "orange")
-        } else { Self::status_text(st) };
+        } else {
+            Self::status_text(st)
+        };
         let port = link.map(|l| l.remote_port).or(self.store.last_port(&alias));
         let (value, unit) = split_rate(st.rate_down + st.rate_up);
         let (chip, chip_color, chip_text) = match link {
@@ -837,7 +900,8 @@ impl App {
         let stats = [session, split_bytes(st.today_bytes as f64), split_bytes(st.total_bytes as f64)];
         sync_model(&self.models.sv_values, strings(&stats.iter().map(|s| s.0.clone()).collect::<Vec<_>>()));
         sync_model(&self.models.sv_units, strings(&stats.iter().map(|s| s.1.clone()).collect::<Vec<_>>()));
-        let command = link.zip(self.proxy_kind()).map_or(String::new(), |(l, kind)| proxy::export_command(l.remote_port, kind));
+        let command =
+            link.zip(self.proxy_kind()).map_or(String::new(), |(l, kind)| proxy::export_command(l.remote_port, kind));
         let data = ServerData {
             status: status.into(),
             status_color: status_color.into(),
@@ -857,7 +921,11 @@ impl App {
 
     pub fn set_range(&mut self, server_page: bool, index: i32) {
         let range = RANGES[index.clamp(0, 2) as usize];
-        if server_page { self.sv_chart.set_range(range) } else { self.ov_chart.set_range(range) }
+        if server_page {
+            self.sv_chart.set_range(range)
+        } else {
+            self.ov_chart.set_range(range)
+        }
         self.refresh_all();
         self.frame();
     }
@@ -907,7 +975,9 @@ impl App {
         self.snapshot();
         let mut next = self.store.clone();
         update(&mut next);
-        if self.demo.is_none() && let Err(e) = next.save() {
+        if self.demo.is_none()
+            && let Err(e) = next.save()
+        {
             self.error(&format!("设置未保存：{e}"));
             return false;
         }
@@ -955,7 +1025,9 @@ impl App {
             st.status = Status::Off;
         }
         let saved = self.save();
-        for st in self.states.values_mut() { st.drop_link(); }
+        for st in self.states.values_mut() {
+            st.drop_link();
+        }
         if !saved && !self.exit_warning.is_some_and(|t| t.elapsed() < Duration::from_secs(10)) {
             self.closing = false;
             self.exit_warning = Some(Instant::now());
@@ -983,11 +1055,15 @@ impl App {
         self.ui.set_toast_text(message.into());
         self.ui.set_toast_shown(true);
         let ui = self.ui.as_weak();
-        self.toast_timer.start(TimerMode::SingleShot, Duration::from_millis(if failed { 6000 } else { 1800 }), move || {
-            if let Some(ui) = ui.upgrade() {
-                ui.set_toast_shown(false);
-            }
-        });
+        self.toast_timer.start(
+            TimerMode::SingleShot,
+            Duration::from_millis(if failed { 6000 } else { 1800 }),
+            move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.set_toast_shown(false);
+                }
+            },
+        );
     }
 
     fn copy(&mut self, text: &str, message: &str) {
@@ -1018,13 +1094,40 @@ impl App {
 
     pub fn copy_ssh(&mut self) {
         if let Some(p) = self.servers.get(&self.current) {
-            let text = format!("ssh -p {} {}@{}", p.port, p.username, p.hostname);
-            self.copy(&text, "已复制 SSH 命令");
+            let key = match self.terminal_key(&self.current) {
+                Ok(key) => key,
+                Err(e) => return self.error(&e),
+            };
+            let text = platform::ssh_command(p, key.as_deref());
+            if text.is_empty() {
+                self.error("该路径无法安全地复制到终端，请使用打开终端");
+            } else {
+                self.copy(&text, "已复制 SSH 命令");
+            }
         }
     }
 
     pub fn copy_password(&mut self) {
-        let password = self.store.password(&self.current);
+        if self.demo.is_some() {
+            self.error("演示模式不会访问本机凭据");
+            return;
+        }
+        if let Err(e) = self.store.check_ssh_current() {
+            self.error(&e.to_string());
+            return;
+        }
+        if self.store.login_mode(&self.current) == "invalid" {
+            self.edit_server();
+            return;
+        }
+        if self.ui.global::<crate::Identity>().get_key_mode() {
+            self.bound_public();
+            return;
+        }
+        let password = match self.store.read_password(&self.current) {
+            Ok(p) => zeroize::Zeroizing::new(p),
+            Err(e) => return self.error(&e),
+        };
         if password.is_empty() {
             self.error("该服务器未设置密码");
         } else {
@@ -1033,9 +1136,21 @@ impl App {
     }
 
     pub fn open_terminal(&mut self, alias: &str) {
+        if self.demo.is_some() {
+            self.error("演示模式不会启动 SSH 终端");
+            return;
+        }
         let Some(profile) = self.servers.get(alias).cloned() else { return };
-        let password = self.store.password(alias);
-        if !password.is_empty() {
+        let key = match self.terminal_key(alias) {
+            Ok(k) => k,
+            Err(e) => return self.error(&e),
+        };
+        if self.store.login_mode(alias) == "password" {
+            let password = match self.store.read_password(alias) {
+                Ok(p) if !p.is_empty() => zeroize::Zeroizing::new(p),
+                Ok(_) => return self.error("该服务器未保存密码"),
+                Err(e) => return self.error(&e),
+            };
             let paste = if cfg!(target_os = "macos") { "⌘V" } else { "Ctrl+V" };
             self.copy(&password, &format!("密码已复制，可按 {paste} 粘贴"));
         }
@@ -1043,7 +1158,7 @@ impl App {
             Some(link) => format!("{alias} (Port:{})", link.remote_port),
             None => alias.to_string(),
         };
-        if let Err(e) = platform::open_terminal(&profile, &title) {
+        if let Err(e) = platform::open_terminal(&profile, &title, key.as_deref()) {
             self.error(&e);
         }
     }
@@ -1058,6 +1173,7 @@ impl App {
             return;
         }
         self.editing = None;
+        self.init_editor(None);
         let ui = &self.ui;
         ui.set_sd_editing(false);
         ui.set_sd_alias("".into());
@@ -1072,18 +1188,22 @@ impl App {
     pub fn edit_server(&mut self) {
         let Some(p) = self.servers.get(&self.current).cloned() else { return };
         self.editing = Some(p.alias.clone());
+        self.init_editor(Some(&p.alias));
         let ui = &self.ui;
         ui.set_sd_editing(true);
         ui.set_sd_alias(p.alias.as_str().into());
         ui.set_sd_host(p.hostname.as_str().into());
         ui.set_sd_port(p.port.to_string().into());
         ui.set_sd_user(p.username.as_str().into());
-        ui.set_sd_password(self.store.password(&p.alias).into());
-        ui.set_sd_error("".into());
+        ui.set_sd_error(if self.store.login_mode(&p.alias) == "invalid" {
+            "登录设置不完整，请重新选择认证方式".into()
+        } else {
+            "".into()
+        });
         ui.set_sd_open(true);
     }
 
-    fn validate(&self) -> Result<(ServerProfile, String), &'static str> {
+    fn validate(&self) -> Result<ServerProfile, &'static str> {
         let ui = &self.ui;
         let alias = ui.get_sd_alias().trim().to_string();
         let host = ui.get_sd_host().trim().to_string();
@@ -1105,44 +1225,103 @@ impl App {
         if renamed && self.exists(&alias) {
             return Err("这个名称已经存在");
         }
-        Ok((ServerProfile { alias, hostname: host, username: user, port }, ui.get_sd_password().to_string()))
+        Ok(ServerProfile { alias, hostname: host, username: user, port })
     }
 
     pub fn save_server(&mut self) {
-        let (profile, password) = match self.validate() {
+        if !self.ui.global::<crate::Identity>().get_page().is_empty() {
+            return;
+        }
+        if self.ui.global::<crate::Identity>().get_method() == 2 {
+            self.single(false);
+            return;
+        }
+        self.commit_editor(None, None);
+    }
+
+    fn commit_editor(&mut self, verified: Option<&identity::Choice>, retry: Option<relay::tunnel::Access>) -> bool {
+        let profile = match self.validate() {
             Ok(v) => v,
             Err(message) => {
                 self.ui.set_sd_error(message.into());
-                return;
+                return false;
             }
         };
         let old = self.editing.clone();
         let alias = profile.alias.clone();
+        let method = self.ui.global::<crate::Identity>().get_method();
+        let password = zeroize::Zeroizing::new(self.ui.get_sd_password().to_string());
+        let same_account = old.as_ref().and_then(|a| self.servers.get(a)).is_some_and(|p| {
+            p.username == profile.username && p.hostname == profile.hostname && p.port == profile.port
+        });
+        let mode = match method {
+            0 => "auto",
+            1 => "password",
+            2 => "file",
+            _ => {
+                self.ui.set_sd_error("请先选择认证方式".into());
+                return false;
+            }
+        };
+        if method == 1
+            && password.is_empty()
+            && (!same_account || !old.as_ref().is_some_and(|a| self.store.has_password(a)))
+        {
+            self.ui.set_sd_error("请输入此账号的密码，或选择其他认证方式".into());
+            return false;
+        }
         let changed = old.as_ref().is_none_or(|key| {
-            self.servers.get(key) != Some(&profile) || self.store.password(key) != password
+            self.servers.get(key) != Some(&profile)
+                || self.store.login_mode(key) != mode
+                || !password.is_empty()
+                || verified.is_some()
         });
         // 先将所有服务器已产生的流量纳入待提交版本。落盘失败时保留原状态和编辑框。
         self.collect();
         self.snapshot();
         let mut next = self.store.clone();
-        if let Some(key) = &old && *key != alias { next.rename_alias(key, &alias); }
-        next.set_password(&alias, &password);
-        if self.demo.is_none() && let Err(e) = next.commit_upsert(&profile, old.as_deref()) {
+        if let Some(key) = &old
+            && *key != alias
+        {
+            next.rename_alias(key, &alias);
+        }
+        if !same_account && old.is_some() {
+            next.set_password(&alias, "");
+        }
+        if method == 1 && !password.is_empty() {
+            next.set_password(&alias, &password);
+        }
+        if let Some(c) = verified {
+            if let Err(e) = c.bind(&mut next, &alias) {
+                self.ui.set_sd_error(e.into());
+                return false;
+            }
+        } else if method == 2 {
+            return false;
+        } else {
+            next.set_login(&alias, mode, None, "");
+        }
+        if self.demo.is_none()
+            && let Err(e) = next.commit_upsert(&profile, old.as_deref())
+        {
             self.ui.set_sd_error(format!("未保存：{e}").into());
             self.error(&format!("服务器未保存：{e}"));
-            return;
+            return false;
         }
         self.store = next;
         self.mark_saved();
-        self.ui.set_sd_open(false);
+        self.close_editor();
         let added = old.is_none();
-        let state = old.as_ref().and_then(|key| {
-            self.servers.remove(key);
-            self.states.remove(key)
-        }).unwrap_or_else(|| {
-            let (today, total) = self.store.server_traffic(&alias);
-            ServerState::new(today, total)
-        });
+        let state = old
+            .as_ref()
+            .and_then(|key| {
+                self.servers.remove(key);
+                self.states.remove(key)
+            })
+            .unwrap_or_else(|| {
+                let (today, total) = self.store.server_traffic(&alias);
+                ServerState::new(today, total)
+            });
         let reconnect = changed && state.desired;
         self.servers.insert(alias.clone(), profile);
         self.states.insert(alias.clone(), state);
@@ -1153,14 +1332,27 @@ impl App {
             st.status = Status::Off;
             st.message.clear();
             self.save()
-        } else { true };
+        } else {
+            true
+        };
         self.current = alias.clone();
         self.rebuild_servers();
-        if reconnect { self.toggle(&alias, true); }
-        if saved {
-            if added { self.toast(&format!("已添加 {alias}")); }
-            else { self.toast(if changed { "已保存" } else { "未修改" }); }
+        if reconnect {
+            if self.demo.is_some() {
+                self.toggle(&alias, true);
+            } else {
+                self.connect_trusted(&alias, retry);
+                self.refresh_all();
+            }
         }
+        if saved {
+            if added {
+                self.toast(&format!("已添加 {alias}"));
+            } else {
+                self.toast(if changed { "已保存" } else { "未修改" });
+            }
+        }
+        true
     }
 
     pub fn ask_delete(&mut self) {
@@ -1169,7 +1361,9 @@ impl App {
         }
         self.confirm_alias = Some(self.current.clone());
         self.ui.set_cf_title("删除服务器".into());
-        self.ui.set_cf_message(format!("确定删除服务器「{}」吗？\n会同时从 ~/.ssh/config 中移除该 Host。", self.current).into());
+        self.ui.set_cf_message(
+            format!("确定删除服务器「{}」吗？\n会同时从 ~/.ssh/config 中移除该 Host。", self.current).into(),
+        );
         self.ui.set_cf_open(true);
     }
 
@@ -1180,7 +1374,9 @@ impl App {
         self.snapshot();
         let mut next = self.store.clone();
         next.forget_alias(&alias);
-        if self.demo.is_none() && let Err(e) = next.commit_delete(&alias) {
+        if self.demo.is_none()
+            && let Err(e) = next.commit_delete(&alias)
+        {
             self.error(&format!("删除失败：{e}"));
             return;
         }
@@ -1193,7 +1389,9 @@ impl App {
         let saved = self.save();
         self.current.clear();
         self.rebuild_servers();
-        if saved { self.toast(&format!("已删除 {alias}")); }
+        if saved {
+            self.toast(&format!("已删除 {alias}"));
+        }
     }
 
     pub fn cancel_delete(&mut self) {
@@ -1351,7 +1549,15 @@ pub fn wire(ui: &AppWindow, tray: &RelayTray) {
     ui.on_edit_server(|| with_app(|a| a.edit_server()));
     ui.on_delete_server(|| with_app(|a| a.ask_delete()));
     ui.on_sd_save(|| with_app(|a| a.save_server()));
-    ui.on_sd_cancel(|| with_app(|a| a.ui().set_sd_open(false)));
+    ui.on_sd_cancel(|| with_app(|a| a.close_editor()));
+    ui.global::<crate::Identity>().on_action(|action, index| {
+        if action == "pick" {
+            let result = platform::choose_private_key();
+            with_app(move |a| a.file_chosen(result));
+        } else {
+            with_app(move |a| a.identity_action(&action, index));
+        }
+    });
     ui.on_cf_confirm(|| with_app(|a| a.confirm_delete()));
     ui.on_cf_cancel(|| with_app(|a| a.cancel_delete()));
     ui.on_st_redetect(|| with_app(|a| a.redetect()));
@@ -1359,11 +1565,13 @@ pub fn wire(ui: &AppWindow, tray: &RelayTray) {
     ui.on_st_appearance_changed(|i| with_app(move |a| a.set_appearance(i)));
     ui.on_st_tint_changed(|t| with_app(move |a| a.set_tint(&t)));
     ui.on_st_close_changed(|i| with_app(move |a| a.set_close_action(i)));
-    ui.on_st_done(|| with_app(|a| {
-        if a.ui().get_st_base_port() == a.store.base_port() as i32 {
-            a.ui().set_st_open(false);
-        }
-    }));
+    ui.on_st_done(|| {
+        with_app(|a| {
+            if a.ui().get_st_base_port() == a.store.base_port() as i32 {
+                a.ui().set_st_open(false);
+            }
+        })
+    });
     ui.on_system_theme_changed(|| with_app(|a| a.apply_theme()));
     ui.on_minimize(|| with_app(|a| a.ui().window().set_minimized(true)));
     ui.on_toggle_maximize(|| {

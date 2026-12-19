@@ -1,6 +1,7 @@
 // 对话框：窗口内的居中浮层（添加 / 编辑服务器、确认删除、设置）。
 
 import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { Identity } from "access.slint";
 import { Theme } from "theme.slint";
 import { Button, Group, Segmented, SettingRow, SpinField, TextField, TintPicker } from "widgets.slint";
 
@@ -87,8 +88,8 @@ export component ServerDialog inherits DialogShell {
     in property <string> error;
     callback save();
     callback cancel();
-    dialog-width: 500px;
-    dialog-height: 430px;
+    dialog-width: 536px;
+    dialog-height: Identity.method == 2 ? 574px : 506px;
     dismiss => { root.cancel(); }
     VerticalLayout {
         padding-left: 24px;
@@ -155,26 +156,58 @@ export component ServerDialog inherits DialogShell {
                     }
                 }
                 FormRow {
+                    title: "认证方式";
+                    Segmented {
+                        y: (parent.height - self.height) / 2;
+                        labels: ["自动", "密码", "SSH 密钥"];
+                        index <=> Identity.method;
+                        changed(i) => { Identity.action("method", i); }
+                    }
+                }
+                if Identity.method == 0: FormRow {
+                    title: "自动选择";
+                    sub: "优先沿用服务器的 SSH 配置，其次尝试本机默认密钥";
+                }
+                if Identity.method == 1: FormRow {
                     title: "密码";
+                    sub: "保存至系统凭据库";
                     TextField {
                         width: 230px;
                         y: (parent.height - self.height) / 2;
                         text <=> root.password;
                         password: true;
                         show-eye: true;
-                        placeholder: "留空则使用 SSH 密钥登录";
+                        placeholder: Identity.has-password ? "留空保留已保存的密码" : "输入服务器密码";
                         accepted => { root.save(); }
                     }
                 }
+                if Identity.method == 2: FormRow {
+                    title: "登录密钥";
+                    sub: Identity.edit-meta;
+                    Button { text: Identity.edit-name == "" ? "选择或创建密钥" : Identity.edit-name; icon: "key";
+                        y: (parent.height - self.height) / 2; clicked => { Identity.action("choose", -1); } }
+                }
             }
         }
-        if root.error != "": Text { text: root.error; font-size: Theme.caption-size; color: Theme.red; }
+        if Identity.method == 2: Group {
+            FormRow {
+                first: true;
+                title: "部署公钥";
+                sub: "以原有方式登录，验证成功后切换";
+                Button { text: "部署并验证"; y: (parent.height - self.height) / 2; clicked => { Identity.action("single", -1); } }
+            }
+        }
+        if Identity.method == 2 && Identity.has-password && Identity.saved-key: HorizontalLayout {
+            alignment: end;
+            Button { text: "移除已保存的密码…"; kind: "link"; clicked => { Identity.action("forget", -1); } }
+        }
+        if root.error != "": Text { wrap: word-wrap; overflow: elide; max-height: 34px; text: root.error; font-size: Theme.caption-size; color: Theme.red; }
         Rectangle { vertical-stretch: 1; }
         HorizontalLayout {
             spacing: 10px;
             alignment: end;
             Button { text: "取消"; button-height: 30px; clicked => { root.cancel(); } }
-            Button { text: "保存"; kind: "primary"; button-height: 30px; clicked => { root.save(); } }
+            Button { text: Identity.method == 2 ? "验证并保存" : "保存"; kind: "primary"; button-height: 30px; clicked => { root.save(); } }
         }
     }
 }
@@ -221,7 +254,7 @@ export component SettingsDialog inherits DialogShell {
     callback close-action-changed(int);
     callback done();
     dialog-width: 560px;
-    dialog-height: 724px;
+    dialog-height: 814px;
     function finish() {
         port-field.commit();
         root.done();
@@ -279,6 +312,16 @@ export component SettingsDialog inherits DialogShell {
                                 committed(v) => { root.port-committed(v); }
                             }
                         }
+                    }
+                }
+                Rectangle { height: 10px; }
+                Text { text: "SSH 安全"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
+                Group {
+                    SettingRow {
+                        title: "SSH 密钥";
+                        sub: "管理本机密钥、SSH Agent 和服务器授权";
+                        icon: "key"; tone: "orange"; first: true;
+                        Button { text: "管理密钥"; y: (parent.height - self.height) / 2; clicked => { Identity.action("library", -1); } }
                     }
                 }
                 Rectangle { height: 10px; }

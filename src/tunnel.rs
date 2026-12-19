@@ -4,17 +4,17 @@
 //! - 优先复用上次的远程端口，环境变量命令保持不变；
 //! - 记录收发字节数，每 3 秒测量一次 SSH 往返延迟；连接断开时回调通知。
 
+use chrono::NaiveDate;
 use std::fmt;
 use std::net::SocketAddr;
+use std::pin::Pin;
+use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::task::Poll;
-use std::pin::Pin;
-use chrono::NaiveDate;
-use std::sync::atomic::{AtomicBool, AtomicU16, AtomicU32, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 
 use russh::client::{self, ChannelOpenHandle, Handle, Msg, Session};
-use russh::keys::{PrivateKeyWithHashAlg, PublicKeyOrCertificate, load_secret_key};
+use russh::keys::{PublicKey, PublicKeyOrCertificate};
 use russh::{Channel, ChannelOpenFailure, Disconnect};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 use tokio::net::TcpStream;
@@ -22,6 +22,12 @@ use tokio::sync::Notify;
 use tokio::time::timeout;
 
 use crate::config::ServerProfile;
+
+mod auth;
+mod host;
+mod provision;
+pub use auth::{Access, Auth, agent_keys};
+pub use provision::provision;
 
 pub const BIND_HOST: &str = "127.0.0.1";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -43,7 +49,21 @@ impl std::error::Error for TunnelError {}
 const AUTH_DENIED: &str = "认证失败，请检查用户名或密码";
 impl TunnelError {
     pub fn is_auth_denied(&self) -> bool {
-        self.0 == AUTH_DENIED
+        self.0.starts_with("认证失败")
+    }
+
+    pub fn untrusted_fingerprint(&self) -> Option<String> {
+        self.0.strip_prefix(host::UNKNOWN).map(str::to_owned)
+    }
+
+    pub fn is_host_error(&self) -> bool {
+        self.0.starts_with("SSH 主机")
+    }
+}
+
+impl From<russh::Error> for TunnelError {
+    fn from(e: russh::Error) -> Self {
+        ssh_error(e)
     }
 }
 
@@ -68,7 +88,8 @@ fn ssh_error(e: russh::Error) -> TunnelError {
         ConnectionTimeout | KeepaliveTimeout | InactivityTimeout => err("连接超时"),
         Disconnect | SendError => err("连接被服务器断开"),
         NoCommonAlgo { .. } => err("与服务器没有共同支持的加密算法"),
-        other => TunnelError(other.to_string().chars().take(40).collect()),
+        UnknownKey => err("SSH 主机密钥未通过校验"),
+        _ => err("SSH 通信失败"),
     }
 }
 
@@ -81,7 +102,9 @@ struct Pending {
 
 impl Pending {
     fn add(&mut self, day: NaiveDate, amount: u64) {
-        if amount == 0 { return; }
+        if amount == 0 {
+            return;
+        }
         if let Some((_, bytes)) = self.days.iter_mut().find(|(d, _)| *d == day) {
             *bytes = bytes.saturating_add(amount);
         } else {
@@ -105,7 +128,9 @@ impl Stats {
     /// 写入模拟数据：仅供演示 / 截图模式使用，不涉及任何网络连接
     pub fn simulate(&self, up: u64, down: u64, latency_ms: f64) {
         let mut pending = self.pending.lock().unwrap();
-        if pending.sealed { return; }
+        if pending.sealed {
+            return;
+        }
         pending.add(chrono::Local::now().date_naive(), up.saturating_add(down));
         self.bytes_up.fetch_add(up, Ordering::Relaxed);
         self.bytes_down.fetch_add(down, Ordering::Relaxed);
@@ -151,15 +176,16 @@ impl Stats {
 }
 
 struct Client {
+    host: host::HostCheck,
     stats: Arc<Stats>,
     local_port: Arc<AtomicU16>,
 }
 
 impl client::Handler for Client {
-    type Error = russh::Error;
+    type Error = TunnelError;
 
-    /// 与旧版一致：接受服务器的主机密钥，不写 known_hosts
-    async fn check_server_key(&mut self, _key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+    async fn check_server_key(&mut self, key: &PublicKeyOrCertificate) -> Result<bool, Self::Error> {
+        self.host.check(key).await?;
         Ok(true)
     }
 
@@ -198,24 +224,32 @@ impl client::Handler for Client {
 }
 
 async fn pump<R: AsyncRead + Unpin, W: AsyncWrite + Unpin>(
-    reader: &mut R, writer: &mut W, stats: &Stats, counter: &AtomicU64,
+    reader: &mut R,
+    writer: &mut W,
+    stats: &Stats,
+    counter: &AtomicU64,
 ) {
     let mut buf = vec![0u8; BUFFER];
     'stream: while let Ok(n) = reader.read(&mut buf).await {
-        if n == 0 { break; }
+        if n == 0 {
+            break;
+        }
         let mut offset = 0;
         while offset < n {
             // 不持锁跨越 await。只结算本次成功写入的部分，即使下一次写失败也不丢。
             let written = std::future::poll_fn(|cx| {
                 let mut pending = stats.pending.lock().unwrap();
-                if pending.sealed { return Poll::Ready(Ok(0)); }
+                if pending.sealed {
+                    return Poll::Ready(Ok(0));
+                }
                 let result = Pin::new(&mut *writer).poll_write(cx, &buf[offset..n]);
                 if let Poll::Ready(Ok(sent)) = &result {
                     pending.add(chrono::Local::now().date_naive(), *sent as u64);
                     counter.fetch_add(*sent as u64, Ordering::Relaxed);
                 }
                 result
-            }).await;
+            })
+            .await;
             match written {
                 Ok(0) | Err(_) => break 'stream,
                 Ok(sent) => offset += sent,
@@ -244,6 +278,8 @@ async fn relay(channel: Channel<Msg>, local: TcpStream, stats: &Stats) {
 
 /// 一条正在运行的隧道。stop() 或被丢弃时断开连接。
 pub struct Tunnel {
+    /// 实际通过认证的公钥，不含私钥、口令或文件备注。
+    pub authenticated_key: Option<String>,
     pub remote_port: u16,
     pub stats: Arc<Stats>,
     stop: Arc<Notify>,
@@ -255,26 +291,28 @@ impl Tunnel {
     /// 由调用方随代理检测结果更新。连接意外断开时调用 on_closed(原因)。
     pub async fn start(
         profile: &ServerProfile,
-        password: &str,
+        access: &Access,
         local_port: Arc<AtomicU16>,
         base_port: u16,
         preferred: Option<u16>,
         on_closed: impl FnOnce(String) + Send + 'static,
     ) -> Result<Tunnel, TunnelError> {
-        Self::start_with_stats(profile, password, local_port, base_port, preferred, Arc::new(Stats::default()), on_closed).await
+        Self::start_with_stats(profile, access, local_port, base_port, preferred, Arc::new(Stats::default()), on_closed)
+            .await
     }
 
     /// 调用方在启动前持有计数器，转发开始到 UI 收到成功事件期间也能结算流量。
     pub async fn start_with_stats(
         profile: &ServerProfile,
-        password: &str,
+        access: &Access,
         local_port: Arc<AtomicU16>,
         base_port: u16,
         preferred: Option<u16>,
         stats: Arc<Stats>,
         on_closed: impl FnOnce(String) + Send + 'static,
     ) -> Result<Tunnel, TunnelError> {
-        let handle = connect(profile, password, Client { stats: stats.clone(), local_port }).await?;
+        let (handle, used) = connect(profile, access, stats.clone(), local_port, None).await?;
+        let authenticated_key = used.and_then(|k| PublicKey::new(k.key_data().clone(), "Relay").to_openssh().ok());
         let remote_port = match bind(&handle, base_port, preferred).await {
             Ok(port) => port,
             Err(e) => {
@@ -285,7 +323,7 @@ impl Tunnel {
         let stop = Arc::new(Notify::new());
         let stopped = Arc::new(AtomicBool::new(false));
         tokio::spawn(monitor(handle, remote_port, stats.clone(), stop.clone(), stopped.clone(), on_closed));
-        Ok(Tunnel { remote_port, stats, stop, stopped })
+        Ok(Tunnel { authenticated_key, remote_port, stats, stop, stopped })
     }
 
     pub fn stop(&self) {
@@ -306,12 +344,20 @@ impl Drop for Tunnel {
     }
 }
 
-async fn connect(profile: &ServerProfile, password: &str, handler: Client) -> Result<Handle<Client>, TunnelError> {
-    let addrs: Vec<SocketAddr> = match timeout(TIMEOUT, tokio::net::lookup_host((profile.hostname.as_str(), profile.port))).await {
-        Ok(Ok(addrs)) => addrs.collect(),
-        Ok(Err(_)) => return Err(err("无法解析主机地址")),
-        Err(_) => return Err(err("连接超时")),
-    };
+async fn connect(
+    profile: &ServerProfile,
+    access: &Access,
+    stats: Arc<Stats>,
+    local_port: Arc<AtomicU16>,
+    expected: Option<&str>,
+) -> Result<(Handle<Client>, Option<PublicKey>), TunnelError> {
+    let handler = Client { host: host::HostCheck::new(profile, access)?, stats, local_port };
+    let addrs: Vec<SocketAddr> =
+        match timeout(TIMEOUT, tokio::net::lookup_host((profile.hostname.as_str(), profile.port))).await {
+            Ok(Ok(addrs)) => addrs.collect(),
+            Ok(Err(_)) => return Err(err("无法解析主机地址")),
+            Err(_) => return Err(err("连接超时")),
+        };
     let mut last = err("无法解析主机地址");
     let mut stream = None;
     for addr in addrs {
@@ -333,33 +379,27 @@ async fn connect(profile: &ServerProfile, password: &str, handler: Client) -> Re
         nodelay: true,
         ..Default::default()
     });
-    let mut handle = timeout(TIMEOUT, client::connect_stream(config, stream, handler))
+    let mut handle =
+        timeout(TIMEOUT, client::connect_stream(config, stream, handler)).await.map_err(|_| err("连接超时"))??;
+    let used = timeout(TIMEOUT, auth::authenticate(&mut handle, &profile.username, access, expected))
         .await
-        .map_err(|_| err("连接超时"))?
-        .map_err(ssh_error)?;
-    timeout(TIMEOUT, authenticate(&mut handle, profile, password))
-        .await
-        .map_err(|_| err("连接超时"))??;
-    Ok(handle)
+        .map_err(|_| err("认证超时"))??;
+    Ok((handle, used))
 }
 
-/// 有密码用密码登录；没有密码依次尝试 ~/.ssh 下的默认私钥（不支持带口令的私钥）
-async fn authenticate(handle: &mut Handle<Client>, profile: &ServerProfile, password: &str) -> Result<(), TunnelError> {
-    let denied = || err(AUTH_DENIED);
-    if !password.is_empty() {
-        let result = handle.authenticate_password(&profile.username, password).await.map_err(ssh_error)?;
-        return if result.success() { Ok(()) } else { Err(denied()) };
-    }
-    let ssh_dir = dirs::home_dir().unwrap_or_default().join(".ssh");
-    for name in ["id_ed25519", "id_ecdsa", "id_rsa"] {
-        let Ok(key) = load_secret_key(ssh_dir.join(name), None) else { continue };
-        let hash = handle.best_supported_rsa_hash().await.ok().flatten().flatten();
-        let key = PrivateKeyWithHashAlg::new(Arc::new(key), hash);
-        if handle.authenticate_publickey(&profile.username, key).await.map_err(ssh_error)?.success() {
-            return Ok(());
-        }
-    }
-    Err(denied())
+/// 校验或配置身份的连接不需要本机代理，不申请端口，也不接受服务器的转发。
+async fn login(
+    profile: &ServerProfile,
+    access: &Access,
+    expected: Option<&str>,
+) -> Result<(Handle<Client>, Option<PublicKey>), TunnelError> {
+    connect(profile, access, Arc::default(), Arc::new(AtomicU16::new(0)), expected).await
+}
+
+pub async fn verify_login(profile: &ServerProfile, access: &Access) -> Result<(), TunnelError> {
+    let (handle, _) = login(profile, access, None).await?;
+    let _ = handle.disconnect(Disconnect::ByApplication, "", "zh").await;
+    Ok(())
 }
 
 /// 依次尝试：上次的端口 → 起始端口往后 20 个 → 5 个随机端口

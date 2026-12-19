@@ -3,6 +3,7 @@
 //! 只管理 HostName / User / Port。拆分多别名块时复制选项，保留 BOM 和换行风格。
 
 use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 
 const MANAGED: [&str; 3] = ["hostname", "user", "port"];
 
@@ -24,10 +25,7 @@ fn parse_line(line: &str) -> Option<(&str, &str, &str, &str)> {
         Some((_, c)) if c.is_ascii_alphabetic() => {}
         _ => return None,
     }
-    let key_len = rest
-        .char_indices()
-        .find(|(_, c)| !c.is_ascii_alphanumeric())
-        .map_or(rest.len(), |(i, _)| i);
+    let key_len = rest.char_indices().find(|(_, c)| !c.is_ascii_alphanumeric()).map_or(rest.len(), |(i, _)| i);
     let (key, after) = rest.split_at(key_len);
     // 分隔符：空白* = 空白*，或至少一个空白
     let ws1 = after.len() - after.trim_start().len();
@@ -44,11 +42,7 @@ fn parse_line(line: &str) -> Option<(&str, &str, &str, &str)> {
 }
 
 fn unquote(value: &str) -> &str {
-    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') {
-        &value[1..value.len() - 1]
-    } else {
-        value
-    }
+    if value.len() >= 2 && value.starts_with('"') && value.ends_with('"') { &value[1..value.len() - 1] } else { value }
 }
 
 // 只在引号外、词首识别注释，保留它前面的空白以便编辑后写回。
@@ -108,7 +102,8 @@ impl Block {
                 if stripped.is_empty() || stripped.starts_with('#') {
                     return None;
                 }
-                parse_line(line).map(|(_, k, _, v)| (i, k.to_ascii_lowercase(), unquote(value_and_comment(v).0).to_string()))
+                parse_line(line)
+                    .map(|(_, k, _, v)| (i, k.to_ascii_lowercase(), unquote(value_and_comment(v).0).to_string()))
             })
             .collect()
     }
@@ -152,13 +147,23 @@ pub fn render(blocks: &[Block]) -> String {
 
 /// 只支持 ssh 常用的 `*` 和 `?` 通配符（大小写敏感，调用方先转小写）
 fn glob(pattern: &[char], text: &[char]) -> bool {
-    match (pattern.first(), text.first()) {
-        (None, None) => true,
-        (Some('*'), _) => glob(&pattern[1..], text) || (!text.is_empty() && glob(pattern, &text[1..])),
-        (Some('?'), Some(_)) => glob(&pattern[1..], &text[1..]),
-        (Some(p), Some(t)) if p == t => glob(&pattern[1..], &text[1..]),
-        _ => false,
+    let (mut i, mut j, mut star) = (0, 0, None);
+    while j < text.len() {
+        if pattern.get(i) == Some(&'*') {
+            i += 1;
+            star = Some((i, j));
+        } else if pattern.get(i).is_some_and(|c| *c == '?' || *c == text[j]) {
+            i += 1;
+            j += 1;
+        } else if let Some((pos, last)) = star {
+            i = pos;
+            j = last + 1;
+            star = Some((i, j));
+        } else {
+            return false;
+        }
     }
+    pattern[i..].iter().all(|c| *c == '*')
 }
 
 fn host_matches(patterns: &[String], alias: &str) -> bool {
@@ -213,6 +218,67 @@ pub fn resolve(blocks: &[Block], alias: &str) -> HashMap<String, String> {
     values
 }
 
+/// IdentityFile 可重复出现，按匹配顺序收集。只读取本地配置，不执行 Match、命令或 shell。
+/// 其他 Host 选项仍由原始行保存，编辑 Relay 的关联不会改动这些行。
+pub fn identity_files(blocks: &[Block], alias: &str, ssh_dir: &Path) -> Vec<PathBuf> {
+    identity_selection(blocks, alias, ssh_dir).unwrap_or_default()
+}
+
+/// None 表示未指定、可采用默认值。Some([]) 表示已声明但没有可用路径，
+/// 包括 IdentityFile none，不应隐式改用个人默认密钥。
+pub fn identity_selection(blocks: &[Block], alias: &str, ssh_dir: &Path) -> Option<Vec<PathBuf>> {
+    let options = resolve(blocks, alias);
+    let home = ssh_dir.parent().unwrap_or(ssh_dir);
+    let expand = |s: &str| -> Option<PathBuf> {
+        if s.is_empty() || s.eq_ignore_ascii_case("none") {
+            return None;
+        }
+        let mut chars = s.chars().peekable();
+        let mut path = String::new();
+        while let Some(ch) = chars.next() {
+            match ch {
+                '%' => match chars.next()? {
+                    '%' => path.push('%'),
+                    'n' => path.push_str(alias),
+                    'h' => path.push_str(options.get("hostname").map_or(alias, String::as_str)),
+                    'r' => path.push_str(options.get("user").map_or("root", String::as_str)),
+                    'p' => path.push_str(options.get("port").map_or("22", String::as_str)),
+                    'd' => path.push_str(home.to_str()?),
+                    _ => return None,
+                },
+                '\\' if chars.peek() == Some(&' ') => path.push(chars.next()?),
+                _ => path.push(ch),
+            }
+        }
+        if let Some(suffix) = path.strip_prefix("~/.ssh/").or_else(|| path.strip_prefix("~\\.ssh\\")) {
+            return Some(ssh_dir.join(suffix));
+        }
+        if let Some(suffix) = path.strip_prefix("~/").or_else(|| path.strip_prefix("~\\")) {
+            return Some(home.join(suffix));
+        }
+        Some(ssh_dir.join(path))
+    };
+    let mut declared = false;
+    let mut paths = Vec::new();
+    for block in blocks {
+        if block.kind == Kind::Match || (block.kind == Kind::Host && !host_matches(&block.patterns, alias)) {
+            continue;
+        }
+        for (_, key, value) in block.options() {
+            if key != "identityfile" {
+                continue;
+            }
+            declared = true;
+            if let Some(path) = expand(&value)
+                && !paths.contains(&path)
+            {
+                paths.push(path);
+            }
+        }
+    }
+    declared.then_some(paths)
+}
+
 fn defines(block: &Block, alias: &str) -> bool {
     block.kind == Kind::Host && block.patterns.iter().any(|p| p.eq_ignore_ascii_case(alias))
 }
@@ -235,11 +301,17 @@ fn detach_alias(blocks: &mut Vec<Block>, alias: &str) {
         if !defines(block, alias) {
             continue;
         }
-        let remaining: Vec<String> = block.patterns.iter().filter(|p| !p.eq_ignore_ascii_case(alias)).cloned().collect();
+        let remaining: Vec<String> =
+            block.patterns.iter().filter(|p| !p.eq_ignore_ascii_case(alias)).cloned().collect();
         if remaining.is_empty() {
             // 紧邻下一个 Host 的说明可能属于下一台服务器。
             let mut removed = blocks.remove(i);
-            let after = removed.lines.iter().rposition(|s| !s.trim().is_empty() && !s.trim_start().starts_with('#')).unwrap_or(0) + 1;
+            let after = removed
+                .lines
+                .iter()
+                .rposition(|s| !s.trim().is_empty() && !s.trim_start().starts_with('#'))
+                .unwrap_or(0)
+                + 1;
             blocks[i - 1].lines.extend(removed.lines.drain(after..));
         } else {
             block.lines[0] = host_line(&block.lines[0], &remaining.join(" "));
@@ -291,7 +363,8 @@ pub fn upsert(blocks: &mut Vec<Block>, alias: &str, hostname: &str, user: &str, 
     }
     // SSH 对每个选项取首值。将目标放在会覆盖其设置的通配块前，其他块顺序不变。
     let before = blocks[..index].iter().position(|b| {
-        b.kind == Kind::Host && host_matches(&b.patterns, alias)
+        b.kind == Kind::Host
+            && host_matches(&b.patterns, alias)
             && b.options().iter().any(|(_, key, value)| MANAGED.contains(&key.as_str()) && value != wanted(key))
     });
     blocks.insert(before.unwrap_or(index), block);
@@ -328,6 +401,37 @@ mod tests {
         assert_eq!(web["hostname"], "web.example.com");
         assert_eq!(web["port"], "2222");
         assert!(!web.contains_key("user"), "Match 块不参与解析");
+    }
+
+    #[test]
+    fn wildcard_host_matching_keeps_unicode_and_negation() {
+        let pattern = vec!["*测?*".to_string(), "!测试-旧".to_string()];
+        assert!(host_matches(&pattern, "测试-新"));
+        assert!(!host_matches(&pattern, "测试-旧"));
+        assert!(!host_matches(&["*x".repeat(48) + "-backup"], &"x".repeat(100)));
+    }
+
+    #[test]
+    fn identity_files_honor_patterns_quotes_and_multiple_entries() {
+        let text = concat!(
+            "IdentityFile none\n",
+            "Host gpu* !gpu2\n IdentityFile \"~/.ssh/gpu #1\" # quoted\n",
+            "Host gpu1 gpu2\n User bob\n HostName remote\n Port 2222\n",
+            " IdentityFile=~/.ssh/%n-%r-%h-%p\n IdentityFile id\\ key\n",
+            "Match user other\n IdentityFile ignored\n",
+            "Host *\n IdentityFile ~/.ssh/last\n"
+        );
+        let blocks = parse(text);
+        let dir = Path::new("tmp").join("sandbox");
+        assert_eq!(
+            identity_files(&blocks, "gpu1", &dir),
+            [dir.join("gpu #1"), dir.join("gpu1-bob-remote-2222"), dir.join("id key"), dir.join("last")]
+        );
+        assert_eq!(
+            identity_files(&blocks, "gpu2", &dir),
+            [dir.join("gpu2-bob-remote-2222"), dir.join("id key"), dir.join("last")]
+        );
+        assert_eq!(render(&blocks), text);
     }
 
     #[test]

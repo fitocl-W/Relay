@@ -1,6 +1,7 @@
 [package]
 name = "relay"
-version = "4.0.2"
+version = "4.1.1"
+rust-version = "1.96"
 edition = "2024"
 description = "Relay：经 SSH 反向端口转发，让服务器借用本机代理上网"
 
@@ -10,6 +11,9 @@ chrono = "0.4.46"
 dirs = "7.0.0"
 fastrand = "2.5.0"
 png = "0.18.1"
+getrandom = "0.4"
+ring = "0.17.14"
+zeroize = "1"
 # 加密后端用纯 Rust 的 ring：默认的 aws-lc 在 Windows 上需要额外安装 NASM
 russh = { version = "0.66.2", default-features = false, features = [
     "flate2", "ring", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm",
@@ -21,6 +25,9 @@ slint = { version = "=1.19.1", default-features = false, features = [
     "compat-1-2", "unstable-winit-030", "unstable-fontique-012",
 ] }
 tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+[dev-dependencies]
+tempfile = "3"
 
 [features]
 # Windows 正式版仅使用定制的软件渲染器。调试 OpenGL 时使用 --features gpu。
@@ -39,7 +46,10 @@ strip = "debuginfo"
 slint-build = "=1.19.1"
 
 [target."cfg(windows)".dependencies]
-windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+windows-sys = { version = "0.61", features = [
+    "Win32_UI_Shell", "Win32_UI_Controls_Dialogs", "Win32_Foundation", "Win32_Security_Credentials",
+    "Win32_Security_Authorization", "Win32_System_Threading", "Win32_Storage_FileSystem",
+] }
 
 [target."cfg(windows)".build-dependencies]
 winresource = "0.1.34"

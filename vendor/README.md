@@ -25,10 +25,10 @@ cargo test --locked --release
 
 ## Windows 安装和字体
 
-使用 `scripts/build-windows.ps1` 生成 `dist/RelaySetup-<版本>.exe`。发布脚本仅生成安装包，Windows 主程序不再内嵌压缩字库。使用 Inno Setup 6.7.3 验证。安装包携带两种字体的完整文件、版权声明和 OFL 许可。
+使用 `scripts/build-windows.ps1` 生成 `dist/RelaySetup-<版本>.exe`。发布脚本仅生成安装包，Windows 主程序不再内嵌压缩字库。使用 Inno Setup 6.7.3 验证。安装包携带三种字体的四个完整文件、版权声明和 OFL 许可。
 
-- 安装程序解压主程序到临时目录，在关闭旧实例前执行 `--font-status` 或 `--font-status-machine`。此操作不打开窗口或读取 SSH 配置。成功返回码为 64 加上已安装字体的位掩码。Source Serif 4 的常规字形为 1，更纱黑体 UI SC 常规为 2、半粗为 4。安装时还检查相应的 Windows 字体注册项，已有目标文件不会被覆盖。
+- 安装程序解压主程序到临时目录，在关闭旧实例前执行 `--font-status` 或 `--font-status-machine`。此操作不打开窗口或读取 SSH 配置。成功返回码为 64 加上已安装字体的位掩码。Source Serif 4 的常规字形为 1，更纱黑体 UI SC 常规为 2、半粗为 4，Cascadia Mono 为 8。安装时还检查相应的 Windows 字体注册项，已有目标文件不会被覆盖。
 - 在 Windows 10 1803 或更新的系统上，选择“仅为我安装”会为当前用户注册缺少的字体。选择“为所有用户安装”需要管理员权限，按机器范围判断。卸载 Relay 时保留共享字体。在不支持按用户安装字体的旧系统上，非管理员模式使用应用目录下的 `fonts`。
 - 请勿将旧版的 `SarasaUiSC-SemiBold-UI.ttf` 注册为系统字体。该子集与完整版同名，只适用于此前的内嵌版本。新版不读取该子集。
 - `src/fonts.rs` 使用 Fontique 查找符合要求的字族和实际字重，通过文件路径按需映射。更纱黑体的两个字重按排印字族名归组。启动时不会把完整 TTF 解压到进程私有堆。内存占用仍包括已访问的字体页面、字形缓存和窗口缓冲区。
-- 使用 `scripts/build-windows.ps1 -Test` 编译隔离测试包。该包不会注册字体、关闭现有程序、创建快捷方式或执行正式版清理。测试时指定新的临时目录，可用 `/TestFontMask=0` 至 `/TestFontMask=7` 模拟各组合。只有测试包识别此参数。未跳过的字体会写至该目录的 `fonts`。模拟已安装状态的测试只验证文件选择，实际显示应使用完整的三份字体。
+- 使用 `scripts/build-windows.ps1 -Test` 编译隔离测试包。该包不会注册字体、关闭现有程序、创建快捷方式或执行正式版清理。测试时指定新的临时目录，可用 `/TestFontMask=0` 至 `/TestFontMask=15` 模拟各组合。只有测试包识别此参数。未跳过的字体会写至该目录的 `fonts`。模拟已安装状态的测试只验证文件选择，实际显示应使用完整的四份字体。

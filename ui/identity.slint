@@ -1,0 +1,257 @@
+import { ScrollView } from "std-widgets.slint";
+import { Identity } from "access.slint";
+import { DialogShell } from "dialogs.slint";
+import { Theme, Colors } from "theme.slint";
+import { Tile, Icon, Button, TextField, Group, StatePill, SettingRow, Switch } from "widgets.slint";
+
+component Label inherits Text {
+    color: Theme.label;
+    font-size: Theme.body-size;
+    overflow: elide;
+    vertical-alignment: center;
+}
+component Note inherits Label {
+    font-size: Theme.caption-size;
+    color: Theme.secondary;
+}
+
+component IdentityList inherits VerticalLayout {
+    spacing: 10px;
+    HorizontalLayout {
+        spacing: 8px;
+        Label { text: "本机身份"; font-weight: 600; horizontal-stretch: 1; }
+        Button { text: "选择文件"; clicked => { Identity.action("browse", -1); } }
+        Button { text: "创建密钥"; icon: "plus"; kind: "primary"; clicked => { Identity.action("new", -1); } }
+    }
+    list := ScrollView {
+        horizontal-scrollbar-policy: always-off;
+        content-width: self.visible-width;
+        content-height: max(self.visible-height, rows.preferred-height);
+        rows := VerticalLayout {
+            width: list.visible-width;
+            alignment: start;
+            spacing: 8px;
+            if Identity.items.length == 0: Group {
+                height: 174px;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Tile { icon: "key"; tone: "orange"; size: 34px; x: (parent.width - self.width) / 2; }
+                    Label { text: Identity.busy ? "正在查找密钥…" : "尚未发现 SSH 密钥"; font-weight: 600; horizontal-alignment: center; }
+                    Note { text: "选择已有的私钥文件，或创建一对新的 Ed25519 密钥。"; horizontal-alignment: center; }
+                }
+            }
+            for item[i] in Identity.items: Group {
+                height: 84px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    padding-left: 10px;
+                    padding-right: 14px;
+                    Tile { icon: item.agent ? "term" : "key"; tone: item.agent ? "teal" : "orange"; size: 30px; y: (parent.height - self.height) / 2; }
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        alignment: center;
+                        spacing: 3px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            alignment: start;
+                            Label { text: item.name; font-size: 15px; font-weight: 600; max-width: 245px; }
+                            if item.badge != "": StatePill { text: item.badge; tone: item.usable ? "green" : "orange"; }
+                        }
+                        Note { text: item.detail; }
+                        Note { text: item.fingerprint; font-family: Theme.mono-font; }
+                    }
+                    Button { text: "复制公钥"; kind: "link"; y: (parent.height - self.height) / 2; clicked => { Identity.action("copy", i); } }
+                    Button {
+                        text: Identity.choosing && item.usable ? "使用" : "管理";
+                        button-height: 28px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { Identity.action(Identity.choosing && item.usable ? "use" : "details", i); }
+                    }
+                }
+            }
+        }
+    }
+    Group {
+        height: 56px;
+        SettingRow {
+            title: "SSH Agent";
+            icon: "term"; tone: "teal"; first: true;
+            sub: Identity.agent-note;
+            Button { icon: "refresh"; text: "刷新"; y: (parent.height - self.height) / 2; clicked => { Identity.action("refresh", -1); } }
+        }
+    }
+}
+
+component KeySummary inherits Group {
+    height: 76px;
+    HorizontalLayout {
+        padding-left: 10px; padding-right: 12px; spacing: 10px;
+        Tile { icon: "key"; tone: "orange"; size: 30px; y: (parent.height - self.height) / 2; }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 3px; alignment: center;
+            Label { text: Identity.key-name; font-size: 15px; font-weight: 600; }
+            Note { text: Identity.key-meta; }
+            Note { font-family: Theme.mono-font; text: Identity.fingerprint; }
+        }
+        if Identity.page != "batch": Button { text: "复制公钥"; kind: "link"; y: (parent.height - self.height) / 2; clicked => { Identity.action("copy", -1); } }
+    }
+}
+
+component DeployList inherits VerticalLayout {
+    spacing: 10px;
+    KeySummary { }
+    HorizontalLayout {
+        spacing: 10px;
+        Label { text: Identity.selection; font-weight: 600; horizontal-stretch: 1; }
+        if !Identity.done && !Identity.busy: Button { text: "全选"; kind: "link"; clicked => { Identity.action("all", -1); } }
+        if !Identity.done && !Identity.busy: Button { text: "清空"; kind: "link"; clicked => { Identity.action("none", -1); } }
+    }
+    Group {
+        vertical-stretch: 1; clip: true;
+        list := ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, rows.preferred-height);
+            rows := VerticalLayout {
+                width: list.visible-width;
+                alignment: start;
+                for server[i] in Identity.targets: Rectangle {
+                    height: 52px;
+                    background: touch.has-hover && touch.enabled ? Theme.hover : transparent;
+                    if i > 0: Rectangle { y: 0px; height: 1px; x: 46px; width: parent.width - self.x; background: Theme.sep; }
+                    HorizontalLayout {
+                        padding-left: 15px; padding-right: 15px; spacing: 14px;
+                        Rectangle {
+                            y: (parent.height - self.height) / 2;
+                            width: 17px; height: 17px;
+                            border-radius: 5px;
+                            background: server.checked ? Theme.accent : Theme.btn;
+                            border-width: 1px; border-color: server.checked ? Theme.accent : Theme.btn-border;
+                            if server.checked: Icon { name: "check"; size: 13px; ink: #fff; }
+                        }
+                        VerticalLayout {
+                            horizontal-stretch: 1; alignment: center;
+                            Label { text: server.title; font-weight: 600; }
+                            Note { text: server.address; font-family: Theme.mono-font; }
+                        }
+                        Label { text: server.state; max-width: 285px; color: server.tone == "gray" ? Theme.secondary : Colors.named(server.tone); }
+                    }
+                    touch := TouchArea {
+                        enabled: !Identity.busy;
+                        mouse-cursor: pointer;
+                        clicked => { Identity.action(Identity.done ? "result" : "toggle", i); }
+                    }
+                }
+            }
+        }
+    }
+    Note { text: Identity.message; wrap: word-wrap; overflow: clip; min-height: 34px; }
+}
+
+export component IdentityDialog inherits DialogShell {
+    property <bool> library: Identity.page == "library";
+    property <bool> batch: Identity.page == "batch";
+    property <bool> detail: Identity.page == "details";
+    property <bool> create: Identity.page == "create";
+    property <bool> unlock: Identity.page == "unlock";
+    property <bool> path-entry: Identity.page == "path";
+    property <bool> host: Identity.page == "host";
+    dialog-width: root.library || root.batch || root.detail ? 636px : 556px;
+    dialog-height: root.library ? 560px : root.batch ? 610px : root.detail ? 480px : root.create ? 372px : root.unlock ? 325px : root.host ? 301px : Identity.page == "deploy" ? 366px : 296px;
+    dismiss => { Identity.action("back", -1); }
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 22px;
+        padding-bottom: 20px;
+        spacing: 10px;
+        VerticalLayout {
+            spacing: 4px;
+            padding-right: 28px;
+            Label { text: Identity.heading; font-size: 18px; font-weight: 600; }
+            Label { text: Identity.subtitle; color: Theme.secondary; }
+        }
+        if root.library: IdentityList { }
+        if root.batch: DeployList { }
+        if root.detail: VerticalLayout {
+            spacing: 10px;
+            KeySummary { }
+            Label { text: "密钥管理"; font-weight: 600; }
+            Group {
+                VerticalLayout {
+                    if Identity.can-use && !Identity.choosing: SettingRow {
+                        first: true; icon: "server"; title: "关联服务器"; sub: Identity.linked;
+                        Button { text: "批量部署"; y: (parent.height - self.height) / 2; clicked => { Identity.action("batch", -1); } }
+                    }
+                    if !Identity.is-agent && Identity.can-use: SettingRow {
+                        icon: "check"; tone: "green"; title: "默认密钥"; sub: "添加服务器时优先推荐，已有服务器不变";
+                        Button { text: "设为默认"; y: (parent.height - self.height) / 2; clicked => { Identity.action("default", -1); } }
+                    }
+                    if !Identity.is-agent && Identity.can-use: SettingRow {
+                        icon: "copy"; tone: "teal"; title: "导出公钥"; sub: "将公钥写入同名 .pub 文件，已有文件保留";
+                        Button { text: "导出"; y: (parent.height - self.height) / 2; clicked => { Identity.action("export", -1); } }
+                    }
+                    if Identity.can-use && !Identity.choosing: SettingRow {
+                        icon: "refresh"; tone: "orange"; title: "轮换密钥"; sub: "创建新密钥，逐台验证并切换，保留原有授权";
+                        Button { text: "开始轮换"; y: (parent.height - self.height) / 2; clicked => { Identity.action("rotate", -1); } }
+                    }
+                }
+            }
+            Note { text: Identity.message; wrap: word-wrap; overflow: clip; }
+        }
+        if root.create || root.unlock || root.path-entry: Group {
+            VerticalLayout {
+                padding: 14px;
+                spacing: 8px;
+                if root.create: Label { text: "文件名"; font-weight: 600; }
+                if root.create: TextField { text <=> Identity.name; placeholder: "relay_ed25519"; mono: true; }
+                if root.path-entry: Label { text: "私钥文件的完整路径"; font-weight: 600; }
+                if root.path-entry: TextField { text <=> Identity.path; mono: true; placeholder: "~/.ssh/id_ed25519"; }
+                if !root.path-entry: Label { text: root.create ? "私钥口令（建议设置）" : "私钥口令"; font-weight: 600; }
+                if !root.path-entry: TextField { text <=> Identity.secret; password: true; show-eye: true; placeholder: root.create ? "用于加密私钥" : "输入口令解锁此密钥"; }
+                if root.create: TextField { text <=> Identity.repeat; password: true; show-eye: true; placeholder: "再次输入口令"; }
+                if root.unlock: HorizontalLayout {
+                    Label { text: "本次运行期间保持解锁"; horizontal-stretch: 1; }
+                    Switch { checked: Identity.remember; toggled(b) => { Identity.remember = b; } }
+                }
+            }
+        }
+        if root.host || Identity.page == "deploy": Group {
+            height: 80px;
+            VerticalLayout {
+                padding: 12px; spacing: 6px;
+                Label { text: root.host ? "服务器主机密钥指纹" : "即将部署的公钥指纹"; font-weight: 600; }
+                Label { text: Identity.fingerprint; font-family: Theme.mono-font; }
+            }
+        }
+        if Identity.page == "deploy" && Identity.need-password: TextField {
+            text <=> Identity.secret; password: true; show-eye: true; placeholder: "服务器密码（不保存，已有可用登录方式时可留空）";
+        }
+        if !root.library && !root.batch && !root.detail: Text {
+            text: Identity.message; color: Theme.secondary; font-size: Theme.body-size; max-height: 98px;
+            wrap: word-wrap; overflow: clip;
+        }
+        if !root.batch && !root.library: Rectangle { vertical-stretch: 1; }
+        if Identity.issue != "": Text {
+            text: Identity.issue; color: Theme.red; font-size: Theme.caption-size; overflow: elide; wrap: word-wrap; max-height: 38px;
+        }
+        HorizontalLayout {
+            spacing: 10px;
+            if root.library: Note { text: "私钥保留在本机，部署时仅发送公钥。"; }
+            if root.path-entry: Button { text: "浏览…"; clicked => { Identity.action("pick", -1); } }
+            Rectangle { horizontal-stretch: 1; }
+            if !root.library && !Identity.done: Button {
+                text: root.detail ? "返回" : root.batch && Identity.busy ? "停止后续部署" : "取消";
+                button-height: 30px; clicked => { Identity.action("back", -1); }
+            }
+            if (!root.detail || (Identity.choosing && Identity.can-use)) && !Identity.busy: Button {
+                text: Identity.confirm-label;
+                kind: "primary"; button-height: 30px;
+                clicked => { Identity.action("confirm", -1); }
+            }
+            if Identity.busy: Label { text: root.batch ? "正在处理…" : "请稍候…"; color: Theme.secondary; }
+        }
+    }
+}

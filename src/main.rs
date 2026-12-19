@@ -128,7 +128,13 @@ fn main() {
 
     let store = ConfigStore::open(ssh_dir);
     app::wire(&ui, &tray);
-    App::install(App::new(ui.clone_strong(), tray.clone_strong(), store, runtime.handle().clone(), env("RELAY_DEMO").is_some()));
+    App::install(App::new(
+        ui.clone_strong(),
+        tray.clone_strong(),
+        store,
+        runtime.handle().clone(),
+        env("RELAY_DEMO").is_some(),
+    ));
     with_app(|a| a.demo_fill());
     if let Some(listener) = listener {
         platform::listen(listener, |command| {
