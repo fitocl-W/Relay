@@ -1,0 +1,49 @@
+[package]
+name = "relay"
+version = "4.0.2"
+edition = "2024"
+description = "Relay：经 SSH 反向端口转发，让服务器借用本机代理上网"
+
+[dependencies]
+arboard = { version = "3.7.0", default-features = false }
+chrono = "0.4.46"
+dirs = "7.0.0"
+fastrand = "2.5.0"
+png = "0.18.1"
+# 加密后端用纯 Rust 的 ring：默认的 aws-lc 在 Windows 上需要额外安装 NASM
+russh = { version = "0.66.2", default-features = false, features = [
+    "flate2", "ring", "cipher-aes-cbc", "cipher-aes-ctr", "cipher-aes-gcm",
+    "kex-dh", "kex-ecdh", "kex-mlkem", "key-ecdsa", "key-rsa", "key-encryption", "hash-sha1",
+] }
+serde_json = "1.0.157"
+slint = { version = "=1.19.1", default-features = false, features = [
+    "std", "backend-winit", "renderer-software", "accessibility", "system-tray",
+    "compat-1-2", "unstable-winit-030", "unstable-fontique-012",
+] }
+tokio = { version = "1.54.2", features = ["rt-multi-thread", "net", "time", "sync", "io-util", "macros"] }
+
+[features]
+# Windows 正式版仅使用定制的软件渲染器。调试 OpenGL 时使用 --features gpu。
+gpu = ["slint/renderer-femtovg"]
+
+[target.'cfg(not(windows))'.dependencies]
+slint = { version = "=1.19.1", default-features = false, features = ["renderer-femtovg"] }
+
+[profile.release]
+opt-level = "s"
+lto = "thin"
+codegen-units = 1
+strip = "debuginfo"
+
+[build-dependencies]
+slint-build = "=1.19.1"
+
+[target."cfg(windows)".dependencies]
+windows-sys = { version = "0.61", features = ["Win32_UI_Shell"] }
+
+[target."cfg(windows)".build-dependencies]
+winresource = "0.1.34"
+
+# 与 Slint 的内部渲染器版本锁定，升级时核对 vendor 里的字形渲染改动。
+[patch.crates-io]
+i-slint-renderer-software = { path = "vendor/i-slint-renderer-software" }

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+<defs>
+ <linearGradient id="relay-bg" x1="0" y1="0" x2="0" y2="1">
+  <stop offset="0" stop-color="#FFFEFA"/><stop offset="1" stop-color="#FAF7EF"/>
+ </linearGradient>
+ <linearGradient id="relay-mint" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#66CDB1"/><stop offset="1" stop-color="#58BFAE"/>
+ </linearGradient>
+ <linearGradient id="relay-teal" x1="0" y1="0" x2="1" y2="1">
+  <stop offset="0" stop-color="#168C83"/><stop offset="1" stop-color="#218F88"/>
+ </linearGradient>
+</defs>
+<rect x="4" y="4" width="92" height="92" rx="23" fill="url(#relay-bg)"/>
+<rect x="4.5" y="4.5" width="91" height="91" rx="22.5" fill="none" stroke="#E8E4D8" stroke-width=".8"/>
+<path d="M23 19H54C60 19 63 20.5 67 24.5L74.5 32C81 38.5 81 44.5 75 50.3
+ C72 53.2 67 54.6 63 53.5C59.2 52.5 58 49.1 58 45V39.8C58 35.2 55 33 50.5 33H31
+ C25 33 21 29 21 23.5C21 20.5 21.5 19 23 19Z" fill="url(#relay-mint)"/>
+<path d="M21 50C21 41.7 27.5 36 36 36H41C47.5 36 51 39 53.2 45.8L56 53
+ C52.5 49.9 48.5 49.2 44.8 50.7C39.3 52.9 37 57.2 37 63V78
+ C37 81.2 35.4 82 32.5 81.4C25.3 79.9 21 74.8 21 67.5Z" fill="url(#relay-teal)"/>
+<path d="M48 52C51.6 51.6 54.5 53.2 58.2 57L79.8 78
+ C82.5 80.6 82.2 83 78.2 83H65C61 83 58.4 81.7 55.5 78.8L42.8 66
+ C39.4 62.6 40.3 57.7 43.2 54.7C44.7 53.2 46.1 52.3 48 52Z" fill="url(#relay-teal)"/>
+</svg>

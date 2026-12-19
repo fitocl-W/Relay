@@ -1,0 +1,59 @@
+// 配色与字体。颜色由 Rust（src/theme.rs）按外观和主题色整体写入。
+// Source Serif 4 用于数字与西文，更纱黑体 UI SC 的中日韩文字回退由 main.rs 配置。
+
+import { Fonts } from "fonts.slint";
+
+export global Theme {
+    in-out property <bool> dark;
+    in-out property <bool> soft-tiles;          // 彩色主题：图标方块用淡彩底 + 彩色图标
+    in-out property <color> content: #e5e5e7;   // 窗口底色（侧边栏同色）
+    in-out property <color> content2: #e5e5e7;  // 彩色主题的渐变底色
+    in-out property <color> panel: #f5f5f5;     // 主区大底框
+    in-out property <color> group: #ffffff;     // 卡片
+    in-out property <color> group-border: #0000000d;
+    in-out property <color> sep: #00000012;
+    in-out property <color> label: #1c1c1e;
+    in-out property <color> secondary: #3c3c439e;
+    in-out property <color> tertiary: #3c3c4357;
+    in-out property <color> fill: #7878802e;
+    in-out property <color> fill2: #7878801a;
+    in-out property <color> hover: #0000000a;
+    in-out property <color> accent: #2f6bf0;
+    in-out property <color> accent-light: #7ea3f6;
+    in-out property <color> green: #22a35a;
+    in-out property <color> orange: #ff9500;
+    in-out property <color> red: #ff3b30;
+    in-out property <color> teal: #30b0c7;
+    in-out property <color> gray: #8e8e93;
+    in-out property <color> off-tile: #8e8e93;
+    in-out property <color> seg-on: #ffffff;
+    in-out property <color> btn: #ffffff;
+    in-out property <color> btn-border: #00000021;
+    in-out property <color> chart-grid: #00000012;
+    in-out property <color> toast: #1c1c1ef0;
+    in-out property <color> toast-ink: #ffffff;
+    in-out property <color> soft: #f7f6f3;
+    in-out property <image> stripes;            // 深色模式窗口底色的斜纹图块
+
+    out property <string> text-font: "Source Serif 4";
+    in-out property <string> mono-font: "Cascadia Mono";
+    out property <string> display-font: Fonts.display;
+    out property <float> display-scale: Fonts.display-scale;
+    // Source Serif 4 的字面基线下方留白占字号的 335 / 1000。
+    out property <float> display-descent: display-font == "Source Serif 4" ? 0.335 : 0.25;
+    out property <length> caption-size: 12px;
+    out property <length> body-size: 13px;
+}
+
+// 状态 / 图标方块颜色名 → 颜色
+export global Colors {
+    public pure function named(name: string) -> color {
+        if (name == "green") { return Theme.green; }
+        if (name == "orange") { return Theme.orange; }
+        if (name == "red") { return Theme.red; }
+        if (name == "teal") { return Theme.teal; }
+        if (name == "accent") { return Theme.accent; }
+        if (name == "gray") { return Theme.off-tile; }
+        return Theme.gray;
+    }
+}

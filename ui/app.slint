@@ -1,0 +1,381 @@
+// 主窗口与托盘图标。
+
+import { Palette, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { NavItem, SearchField, ServerItem, ServerRow, Toast, CaptionButtons } from "widgets.slint";
+import { ChartData, StackPart, LegendItem, DailyData } from "charts.slint";
+import { SpeedData, OverviewData, ServerData, OverviewPage, ServerPage } from "pages.slint";
+import { ServerDialog, ConfirmDialog, SettingsDialog } from "dialogs.slint";
+
+export { Theme, ServerRow, ChartData, StackPart, LegendItem, DailyData, SpeedData, OverviewData, ServerData }
+export { DayBar } from "charts.slint";
+export { CommandItem } from "pages.slint";
+
+export component RelayTray inherits SystemTrayIcon {
+    icon: @image-url("../assets/icon-256.png");
+    tooltip: "Relay";
+    callback show-window();
+    callback quit();
+    clicked => { root.show-window(); }
+    Menu {
+        MenuItem {
+            title: "显示主窗口";
+            activated => { root.show-window(); }
+        }
+        MenuSeparator { }
+        MenuItem {
+            title: "退出";
+            activated => { root.quit(); }
+        }
+    }
+}
+
+export component AppWindow inherits Window {
+    title: "Relay";
+    icon: @image-url("../assets/icon-256.png");
+    no-frame: root.frameless;
+    resize-border-width: root.frameless ? 6px : 0px;
+    min-width: 1040px;
+    min-height: 640px;
+    preferred-width: 1240px;
+    preferred-height: 880px;
+    default-font-family: Theme.text-font;
+    default-font-weight: 400;
+    background: Theme.content;
+
+    // 系统的浅色 / 深色设置（外观选「跟随系统」时使用）
+    out property <bool> system-dark: Palette.color-scheme == ColorScheme.dark;
+    callback system-theme-changed();
+    changed system-dark => { root.system-theme-changed(); }
+    forward-focus: keys;
+
+    // 平台：Windows 无边框 + 自绘窗口按钮；macOS 保留系统红绿灯
+    in property <bool> frameless: true;
+    in property <length> top-inset: 38px;
+    in property <bool> win-maximized;
+
+    // 侧边栏
+    in property <[ServerRow]> servers;
+    in property <bool> has-servers;
+    in property <string> current;   // "" 为总览，否则为服务器名
+    changed current => { page-scroll.content-y = 0px; }
+    in property <float> pulse;
+    in property <string> theme-text: "深色模式";
+
+    // 总览
+    in property <SpeedData> ov-speed;
+    in property <ChartData> ov-chart;
+    in property <OverviewData> ov-data;
+    in property <bool> proxy-missing;
+    in property <[StackPart]> stack-parts;
+    in property <[LegendItem]> legend1;
+    in property <[LegendItem]> legend2;
+    in property <DailyData> daily;
+    in-out property <int> ov-range;
+    out property <length> ov-chart-width: ov-page.chart-width;
+    out property <length> ov-chart-height: ov-page.chart-height;
+    out property <bool> ov-chart-hovering: ov-page.chart-hovering;
+    out property <length> ov-chart-pointer: ov-page.chart-pointer-x;
+    out property <length> stack-width: ov-page.stack-width;
+    out property <length> daily-width: ov-page.daily-width;
+    out property <length> daily-height: ov-page.daily-height;
+
+    // 服务器详情
+    in property <SpeedData> sv-speed;
+    in property <ChartData> sv-chart;
+    in property <ServerData> sv-data;
+    in property <string> terminal-hint;
+    in-out property <int> sv-range;
+    out property <length> sv-chart-width: sv-page.chart-width;
+    out property <length> sv-chart-height: sv-page.chart-height;
+    out property <bool> sv-chart-hovering: sv-page.chart-hovering;
+    out property <length> sv-chart-pointer: sv-page.chart-pointer-x;
+
+    // 提示条
+    in property <string> toast-text;
+    in property <bool> toast-shown;
+    in property <bool> toast-error;
+
+    // 添加 / 编辑服务器
+    in property <bool> sd-open;
+    in property <bool> sd-editing;
+    in-out property <string> sd-alias;
+    in-out property <string> sd-host;
+    in-out property <string> sd-port;
+    in-out property <string> sd-user;
+    in-out property <string> sd-password;
+    in property <string> sd-error;
+
+    // 确认删除
+    in property <bool> cf-open;
+    in property <string> cf-title;
+    in property <string> cf-message;
+
+    // 设置
+    in-out property <bool> st-open;
+    in property <string> st-proxy-text;
+    in property <int> st-proxy-state;
+    in-out property <int> st-base-port;
+    in-out property <int> st-appearance;
+    in-out property <string> st-tint;
+    in-out property <int> st-close;
+    in property <string> version;
+
+    callback select(string);
+    callback toggle-server(string, bool);
+    callback open-terminal(string);
+    callback search(string);
+    callback add-server();
+    callback toggle-dark();
+    callback open-settings();
+    callback range-changed(bool, int);   // (是否详情页, 档位)
+    callback stack-pointer(length, length);
+    callback daily-pointer(length);
+    callback copy-all();
+    callback copy-command(string, string);
+    callback copy-ssh();
+    callback copy-password();
+    callback edit-server();
+    callback delete-server();
+    callback sd-save();
+    callback sd-cancel();
+    callback cf-confirm();
+    callback cf-cancel();
+    callback st-redetect();
+    callback st-port(int);
+    callback st-appearance-changed(int);
+    callback st-tint-changed(string);
+    callback st-close-changed(int);
+    callback st-done();
+    callback minimize();
+    callback toggle-maximize();
+    callback close-window();
+
+    // 窗口底色：彩色主题带渐变；深色模式铺一层很淡的斜纹
+    Rectangle {
+        background: @linear-gradient(160deg, Theme.content 0%, Theme.content2 100%);
+    }
+    if Theme.dark: Image {
+        width: 100%;
+        height: 100%;
+        source: Theme.stripes;
+        horizontal-tiling: repeat;
+        vertical-tiling: repeat;
+    }
+
+    // 顶部可拖动区域（避开右上角的窗口按钮）
+    if root.frameless: WindowMoveArea {
+        x: 0;
+        y: 0;
+        width: root.width - 140px;
+        height: 34px;
+        TouchArea {
+            double-clicked => { root.toggle-maximize(); }
+        }
+    }
+
+    // Ctrl+N 添加服务器；Ctrl+F / Ctrl+K 搜索（macOS 用 ⌘）
+    keys := FocusScope {
+        key-pressed(event) => {
+            if (root.sd-open || root.cf-open || root.st-open) { return reject; }
+            if (event.modifiers.control || event.modifiers.meta) {
+                if (event.text == "n" || event.text == "N") {
+                    root.add-server();
+                    return accept;
+                }
+                if (event.text == "f" || event.text == "F" || event.text == "k" || event.text == "K") {
+                    search-field.focus-input();
+                    return accept;
+                }
+            }
+            reject
+        }
+    HorizontalLayout {
+        spacing: 0px;
+        // ------------------------------------------------ 侧边栏
+        Rectangle {
+            width: 236px;
+            cache-rendering-hint: true;
+            VerticalLayout {
+                padding-left: 14px;
+                padding-right: 10px;
+                padding-top: root.top-inset;
+                padding-bottom: 16px;
+                spacing: 2px;
+                search-field := SearchField {
+                    edited(text) => {
+                        server-list.content-y = 0px;
+                        root.search(text);
+                    }
+                }
+                Rectangle { height: 12px; }
+                NavItem {
+                    text: "总览";
+                    icon: "grid";
+                    selected: root.current == "";
+                    clicked => { root.select(""); }
+                }
+                Rectangle { height: 16px; }
+                HorizontalLayout {
+                    padding-left: 12px;
+                    padding-bottom: 4px;
+                    Text { text: "服务器"; font-size: Theme.caption-size; font-weight: 600; color: Theme.secondary; }
+                }
+                if root.servers.length == 0: HorizontalLayout {
+                    padding-left: 12px;
+                    padding-top: 4px;
+                    Text { text: root.has-servers ? "没有匹配的服务器" : "还没有服务器"; font-size: Theme.caption-size; color: Theme.secondary; }
+                }
+                server-list := Flickable {
+                    vertical-stretch: 1;
+                    content-height: list.preferred-height;
+                    list := VerticalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        for row in root.servers: ServerItem {
+                            item: row;
+                            selected: row.name == root.current;
+                            pulse: root.pulse;
+                            clicked => { root.select(row.name); }
+                            toggled(on) => { root.toggle-server(row.name, on); }
+                            terminal => { root.open-terminal(row.name); }
+                        }
+                    }
+                }
+                NavItem {
+                    text: "添加服务器";
+                    icon: "plus";
+                    clicked => { root.add-server(); }
+                }
+                NavItem {
+                    text: root.theme-text;
+                    icon: "appear";
+                    clicked => { root.toggle-dark(); }
+                }
+                NavItem {
+                    text: "设置";
+                    icon: "sliders";
+                    clicked => { root.open-settings(); }
+                }
+
+            }
+        }
+        // ------------------------------------------------ 主区大底框
+        VerticalLayout {
+            horizontal-stretch: 1;
+            padding-top: root.top-inset;
+            padding-right: 10px;
+            padding-bottom: 10px;
+            Rectangle {
+                border-radius: 24px;
+                background: Theme.panel;
+                border-width: 1px;
+                border-color: Theme.group-border;
+                clip: true;
+                // 小窗保留默认窗口的内容高度，两张页面共享一个纵向滚动区。
+                page-scroll := ScrollView {
+                    horizontal-scrollbar-policy: always-off;
+                    content-width: self.visible-width;
+                    content-height: max(self.visible-height, root.preferred-height - root.top-inset - 10px);
+                    changed visible-height => {
+                        self.content-y = max(self.content-y, self.visible-height - self.content-height);
+                    }
+                    ov-page := OverviewPage {
+                        width: page-scroll.visible-width;
+                        height: page-scroll.content-height;
+                        visible: root.current == "";
+                        proxy-missing: root.proxy-missing;
+                        speed: root.ov-speed;
+                        chart: root.ov-chart;
+                        data: root.ov-data;
+                        stack-parts: root.stack-parts;
+                        legend1: root.legend1;
+                        legend2: root.legend2;
+                        daily: root.daily;
+                        range-index <=> root.ov-range;
+                        range-changed(i) => { root.range-changed(false, i); }
+                        stack-pointer(x, y) => { root.stack-pointer(x, y); }
+                        daily-pointer(x) => { root.daily-pointer(x); }
+                        copy-all => { root.copy-all(); }
+                        copy-command(alias, cmd) => { root.copy-command(alias, cmd); }
+                    }
+                    sv-page := ServerPage {
+                        width: page-scroll.visible-width;
+                        height: page-scroll.content-height;
+                        visible: root.current != "";
+                        alias: root.current;
+                        speed: root.sv-speed;
+                        chart: root.sv-chart;
+                        data: root.sv-data;
+                        terminal-hint: root.terminal-hint;
+                        range-index <=> root.sv-range;
+                        range-changed(i) => { root.range-changed(true, i); }
+                        toggled(on) => { root.toggle-server(root.current, on); }
+                        copy-ssh => { root.copy-ssh(); }
+                        copy-command(alias, cmd) => { root.copy-command(alias, cmd); }
+                        terminal => { root.open-terminal(root.current); }
+                        copy-password => { root.copy-password(); }
+                        edit => { root.edit-server(); }
+                        delete => { root.delete-server(); }
+                    }
+                }
+            }
+        }
+    }
+    }
+
+    if root.frameless: CaptionButtons {
+        x: root.width - 138px;
+        y: 0;
+        maximized: root.win-maximized;
+        minimize => { root.minimize(); }
+        toggle-maximize => { root.toggle-maximize(); }
+        close => { root.close-window(); }
+    }
+
+    if root.sd-open: ServerDialog {
+        editing: root.sd-editing;
+        alias <=> root.sd-alias;
+        host <=> root.sd-host;
+        port <=> root.sd-port;
+        user <=> root.sd-user;
+        password <=> root.sd-password;
+        error: root.sd-error;
+        save => { root.sd-save(); }
+        cancel => { root.sd-cancel(); }
+    }
+    if root.cf-open: ConfirmDialog {
+        title: root.cf-title;
+        message: root.cf-message;
+        confirm => { root.cf-confirm(); }
+        cancel => { root.cf-cancel(); }
+    }
+    if root.st-open: SettingsDialog {
+        proxy-text: root.st-proxy-text;
+        proxy-state: root.st-proxy-state;
+        base-port <=> root.st-base-port;
+        appearance <=> root.st-appearance;
+        tint <=> root.st-tint;
+        close-action <=> root.st-close;
+        version: root.version;
+        redetect => { root.st-redetect(); }
+        port-committed(v) => { root.st-port(v); }
+        appearance-changed(i) => { root.st-appearance-changed(i); }
+        tint-changed(t) => { root.st-tint-changed(t); }
+        close-action-changed(i) => { root.st-close-changed(i); }
+        // 写入失败时“完成”保留输入供重试，右上角仍可放弃未保存的输入。
+        dismiss => { root.st-open = false; }
+        done => { root.st-done(); }
+    }
+
+    // 设置中的写入反馈也需要在遮罩上方可见。
+    Toast {
+        x: (root.width - self.width) / 2;
+        y: root.height - self.height - (root.st-open && root.height < 780px ? 78px : 20px);
+        text: root.toast-text;
+        shown: root.toast-shown;
+        error: root.toast-error;
+    }
+
+    public function focus-search() { search-field.focus-input(); }
+}

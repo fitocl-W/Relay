@@ -1,0 +1,949 @@
+// 基础组件。
+
+import { Theme, Colors } from "theme.slint";
+
+export global Icons {
+    public pure function get(name: string) -> image {
+        if (name == "grid") { return @image-url("icons/grid.svg"); }
+        if (name == "plus") { return @image-url("icons/plus.svg"); }
+        if (name == "appear") { return @image-url("icons/appear.svg"); }
+        if (name == "sliders") { return @image-url("icons/sliders.svg"); }
+        if (name == "search") { return @image-url("icons/search.svg"); }
+        if (name == "term") { return @image-url("icons/term.svg"); }
+        if (name == "copy") { return @image-url("icons/copy.svg"); }
+        if (name == "key") { return @image-url("icons/key.svg"); }
+        if (name == "pen") { return @image-url("icons/pen.svg"); }
+        if (name == "trash") { return @image-url("icons/trash.svg"); }
+        if (name == "globe") { return @image-url("icons/globe.svg"); }
+        if (name == "port") { return @image-url("icons/port.svg"); }
+        if (name == "palette") { return @image-url("icons/palette.svg"); }
+        if (name == "window") { return @image-url("icons/window.svg"); }
+        if (name == "refresh") { return @image-url("icons/refresh.svg"); }
+        if (name == "check") { return @image-url("icons/check.svg"); }
+        if (name == "eye") { return @image-url("icons/eye.svg"); }
+        if (name == "eye-off") { return @image-url("icons/eye-off.svg"); }
+        if (name == "chev") { return @image-url("icons/chev.svg"); }
+        if (name == "server") { return @image-url("icons/server.svg"); }
+        if (name == "chart") { return @image-url("icons/chart.svg"); }
+        if (name == "alert") { return @image-url("icons/alert.svg"); }
+        return @image-url("icons/grid.svg");
+    }
+}
+
+export component Icon inherits Image {
+    in property <string> name;
+    in property <color> ink: Theme.secondary;
+    in property <length> size: 16px;
+    width: self.size;
+    height: self.size;
+    source: Icons.get(self.name);
+    colorize: self.ink;
+}
+
+// 圆角卡片
+export component Card inherits Rectangle {
+    // 内容不常变化的卡片缓存成纹理，图表动画时不必每帧重绘卡片里的文字
+    in property <bool> cached: true;
+    cache-rendering-hint: root.cached;
+    background: Theme.group;
+    border-radius: 22px;
+    border-width: 1px;
+    border-color: Theme.group-border;
+}
+
+// 卡片标题：标题 + 说明，右侧可放控件
+export component CardHead inherits HorizontalLayout {
+    in property <string> title;
+    in property <string> cap;
+    spacing: 8px;
+    VerticalLayout {
+        spacing: 2px;
+        alignment: start;
+        Text { text: root.title; font-size: 15px; font-weight: 600; color: Theme.label; }
+        if root.cap != "": Text { text: root.cap; font-size: Theme.caption-size; color: Theme.secondary; }
+    }
+    Rectangle { horizontal-stretch: 1; }
+    @children
+}
+
+// 彩色圆角图标方块。size 为方块边长，组件四周各留 4px。
+export component Tile inherits Rectangle {
+    in property <string> icon;
+    in property <string> tone: "accent";
+    in property <length> size: 26px;
+    property <color> base: Colors.named(root.tone);
+    width: root.size + 8px;
+    height: root.size + 8px;
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: root.size;
+        height: root.size;
+        border-radius: root.size * 0.23;
+        background: Theme.soft-tiles ? #ffffffeb : root.base;
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: Theme.soft-tiles ? root.base.with-alpha(0.18)
+                : @linear-gradient(180deg, #ffffff38 0%, #ffffff00 60%);
+            border-width: Theme.soft-tiles ? 0.8px : 0.6px;
+            border-color: Theme.soft-tiles ? root.base.with-alpha(0.16) : #00000016;
+        }
+        Icon {
+            name: root.icon;
+            size: round(root.size * 0.58 / 1px) * 1px;
+            ink: Theme.soft-tiles ? root.base.darker(0.12) : #ffffff;
+        }
+    }
+}
+
+// 状态胶囊：● 文字
+export component StatePill inherits Rectangle {
+    in property <string> text;
+    in property <string> tone: "gray";
+    property <color> base: Colors.named(root.tone);
+    height: 22px;
+    width: label.preferred-width + 30px;
+    border-radius: 11px;
+    background: root.base.with-alpha(0.15);
+    visible: root.text != "";
+    Rectangle {
+        x: 8px;
+        y: 8px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: root.base;
+    }
+    label := Text {
+        x: 19px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: Theme.caption-size;
+        font-weight: 600;
+        color: root.tone == "gray" ? Theme.secondary : root.base;
+    }
+}
+
+// 分段控件（macOS 风格）
+export component Segmented inherits Rectangle {
+    in property <[string]> labels;
+    in-out property <int> index;
+    callback changed(int);
+    height: 24px;
+    border-radius: 7px;
+    background: Theme.fill2;
+    HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        for label[i] in root.labels: Rectangle {
+            border-radius: 5px;
+            background: i == root.index ? Theme.seg-on : transparent;
+            drop-shadow-blur: i == root.index ? 1px : 0px;
+            drop-shadow-offset-y: 0.5px;
+            drop-shadow-color: Theme.dark ? #00000046 : #0000001a;
+            HorizontalLayout {
+                padding-left: 11px;
+                padding-right: 11px;
+                Text {
+                    text: label;
+                    font-size: Theme.caption-size;
+                    color: Theme.label;
+                    vertical-alignment: center;
+                    horizontal-alignment: center;
+                }
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => {
+                    if (i != root.index) {
+                        root.index = i;
+                        root.changed(i);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// 开关
+export component Switch inherits Rectangle {
+    in property <bool> checked;
+    callback toggled(bool);
+    width: 38px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.checked ? Theme.accent : Theme.fill;
+    animate background { duration: 160ms; }
+    knob := Rectangle {
+        x: root.checked ? 18px : 2px;
+        y: 2px;
+        width: 18px;
+        height: 18px;
+        border-radius: 9px;
+        background: #ffffff;
+        drop-shadow-blur: 2px;
+        drop-shadow-offset-y: 1px;
+        drop-shadow-color: #00000033;
+        animate x { duration: 160ms; easing: ease-out; }
+    }
+    TouchArea {
+        mouse-cursor: pointer;
+        // 状态由当前服务器驱动，直接写 checked 会切断该绑定。
+        clicked => { root.toggled(!root.checked); }
+    }
+}
+
+// 按钮：bordered | primary | dark | link | danger
+export component Button inherits Rectangle {
+    in property <string> text;
+    in property <string> kind: "bordered";
+    in property <string> icon;
+    in property <length> button-height: 24px;
+    callback clicked();
+    property <bool> tall: root.button-height > 26px;
+    property <color> ink: root.kind == "primary" || root.kind == "danger" ? #ffffff
+        : root.kind == "dark" ? Theme.content.with-alpha(1)
+        : root.kind == "link" ? (area.has-hover ? Theme.accent.darker(0.15) : Theme.accent)
+        : Theme.label;
+    height: root.button-height;
+    min-width: root.kind == "link" || !root.tall ? 0px : 72px;
+    preferred-width: row.preferred-width;
+    border-radius: root.button-height >= 32px ? 11px : 6px;
+    background: root.kind == "primary" ? Theme.accent
+        : root.kind == "danger" ? Theme.red
+        : root.kind == "dark" ? Theme.label
+        : root.kind == "bordered" ? Theme.btn : transparent;
+    border-width: root.kind == "bordered" ? 1px : 0px;
+    border-color: Theme.btn-border;
+    Rectangle {
+        visible: root.kind != "link" && (area.has-hover || area.pressed);
+        border-radius: parent.border-radius;
+        background: root.kind == "bordered"
+            ? (Theme.dark ? (area.pressed ? #ffffff1e : #ffffff10) : (area.pressed ? #0000001c : #0000000c))
+            : (area.pressed ? #00000028 : #ffffff1e);
+    }
+    row := HorizontalLayout {
+        padding-left: root.kind == "link" ? 3px : 11px;
+        padding-right: root.kind == "link" ? 3px : 11px;
+        spacing: 4px;
+        alignment: center;
+        if root.icon != "": Icon {
+            name: root.icon;
+            ink: root.ink;
+            size: 13px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            text: root.text;
+            font-size: Theme.body-size;
+            font-weight: root.kind == "link" ? 400 : 500;
+            color: root.ink;
+            vertical-alignment: center;
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 小图标按钮
+export component IconButton inherits Rectangle {
+    in property <string> icon;
+    in property <string> tooltip;
+    callback clicked();
+    width: 26px;
+    height: 24px;
+    border-radius: 6px;
+    background: area.has-hover || area.pressed ? Theme.fill : Theme.fill2;
+    Icon {
+        name: root.icon;
+        size: 14px;
+        ink: area.has-hover ? Theme.label : Theme.secondary;
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 输入框
+export component TextField inherits Rectangle {
+    in-out property <string> text;
+    in property <string> placeholder;
+    in property <bool> mono;
+    in property <bool> password;
+    in property <bool> show-eye;
+    callback accepted();
+    callback edited(string);
+    property <bool> revealed;
+    height: 26px;
+    border-radius: 6px;
+    background: Theme.btn;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.btn-border;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: root.show-eye ? 4px : 8px;
+        spacing: 4px;
+        Rectangle {
+            horizontal-stretch: 1;
+            input := TextInput {
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                text <=> root.text;
+                font-size: root.mono ? Theme.caption-size : Theme.body-size;
+                font-family: root.mono ? Theme.mono-font : Theme.text-font;
+                color: Theme.label;
+                selection-background-color: Theme.accent;
+                selection-foreground-color: #ffffff;
+                single-line: true;
+                input-type: root.password && !root.revealed ? InputType.password : InputType.text;
+                accepted => { root.accepted(); }
+                edited => { root.edited(self.text); }
+            }
+            Text {
+                visible: root.text == "";
+                width: 100%;
+                height: 100%;
+                vertical-alignment: center;
+                text: root.placeholder;
+                font-size: Theme.body-size;
+                color: Theme.tertiary;
+            }
+        }
+        if root.show-eye: Rectangle {
+            width: 20px;
+            Icon {
+                name: root.revealed ? "eye-off" : "eye";
+                size: 15px;
+            }
+            TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.revealed = !root.revealed; }
+            }
+        }
+    }
+    public function focus-input() { input.focus(); }
+}
+
+// 侧边栏搜索框
+export component SearchField inherits Rectangle {
+    in-out property <string> text;
+    callback edited(string);
+    height: 32px;
+    border-radius: 10px;
+    background: Theme.group;
+    border-width: input.has-focus ? 2px : 1px;
+    border-color: input.has-focus ? Theme.accent : Theme.group-border;
+    Icon {
+        x: 10px;
+        name: "search";
+        size: 13px;
+    }
+    input := TextInput {
+        x: 30px;
+        width: parent.width - 38px;
+        height: 100%;
+        vertical-alignment: center;
+        text <=> root.text;
+        font-size: Theme.body-size;
+        color: Theme.label;
+        single-line: true;
+        selection-background-color: Theme.accent;
+        edited => { root.edited(self.text); }
+    }
+    Text {
+        visible: root.text == "";
+        x: 30px;
+        height: 100%;
+        vertical-alignment: center;
+        text: "搜索服务器";
+        font-size: Theme.body-size;
+        color: Theme.tertiary;
+    }
+    public function focus-input() { input.focus(); }
+}
+
+// 数字步进框
+export component SpinField inherits Rectangle {
+    in-out property <int> value;
+    in property <int> minimum: 1;
+    in property <int> maximum: 65535;
+    callback committed(int);
+    width: 80px;
+    height: 24px;
+    border-radius: 6px;
+    background: Theme.btn;
+    border-width: 1px;
+    border-color: Theme.btn-border;
+    function apply-value(v: float) {
+        root.value = max(root.minimum, min(root.maximum, v));
+        input.text = root.value;
+        root.committed(root.value);
+    }
+    public function commit() {
+        root.apply-value(input.text == "" ? root.value : input.text.to-float());
+    }
+    input := TextInput {
+        x: 7px;
+        width: 56px;
+        height: 100%;
+        vertical-alignment: center;
+        text: root.value;
+        font-family: Theme.mono-font;
+        font-size: Theme.caption-size;
+        color: Theme.label;
+        single-line: true;
+        input-type: InputType.number;
+        accepted => { root.commit(); }
+        changed has-focus => {
+            if (!self.has-focus) { root.commit(); }
+        }
+    }
+    Rectangle {
+        x: 64px;
+        y: 4px;
+        width: 1px;
+        height: parent.height - 8px;
+        background: Theme.btn-border;
+    }
+    for up[i] in [true, false]: Rectangle {
+        x: 65px;
+        y: up ? 0px : parent.height / 2;
+        width: 15px;
+        height: parent.height / 2;
+        Path {
+            width: 6px;
+            height: 4px;
+            fill: Theme.secondary;
+            commands: up ? "M 0 4 L 6 4 L 3 0 Z" : "M 0 0 L 6 0 L 3 4 Z";
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                root.apply-value((input.text == "" ? root.value : input.text.to-float()) + (up ? 1 : -1));
+            }
+        }
+    }
+}
+
+export struct TintOption {
+    key: string,
+    name: string,
+    a: color,
+    b: color,
+}
+
+// 主题色圆点
+export component TintPicker inherits HorizontalLayout {
+    in property <[TintOption]> tints;
+    in-out property <string> current;
+    callback changed(string);
+    spacing: 0px;
+    for tint in root.tints: Rectangle {
+        width: 26px;
+        height: 24px;
+        Rectangle {
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background: @linear-gradient(135deg, tint.a 0%, tint.b 100%);
+            border-width: 0.8px;
+            border-color: #0000001e;
+        }
+        if tint.key == root.current: Rectangle {
+            width: 6px;
+            height: 6px;
+            border-radius: 3px;
+            background: #ffffff;
+        }
+        if tint.key == root.current: Rectangle {
+            width: 22px;
+            height: 22px;
+            border-radius: 11px;
+            border-width: 1.6px;
+            border-color: tint.b;
+        }
+        TouchArea {
+            mouse-cursor: pointer;
+            clicked => {
+                if (tint.key != root.current) {
+                    root.current = tint.key;
+                    root.changed(tint.key);
+                }
+            }
+        }
+    }
+}
+
+// 统计项：小标签 + 流量数值 + 单位
+export component Stat inherits VerticalLayout {
+    in property <string> key;
+    in property <string> value: "—";
+    property <length> value-size: 28px * Theme.display-scale;
+    in property <string> unit;
+    spacing: 0px;
+    Text { text: root.key; font-size: Theme.caption-size; color: Theme.secondary; }
+    HorizontalLayout {
+        spacing: 3px;
+        alignment: start;
+        Text {
+            text: root.value;
+            font-family: Theme.display-font;
+            font-size: root.value-size;
+            color: Theme.label;
+        }
+        VerticalLayout {
+            alignment: end;
+            padding-bottom: (root.value-size - Theme.caption-size) * Theme.display-descent;
+            Text { text: root.unit; font-size: Theme.caption-size; color: Theme.secondary; }
+        }
+    }
+}
+
+// 三个统计项，中间用细竖线分隔
+export component StatsRow inherits HorizontalLayout {
+    in property <[string]> keys;
+    in property <[string]> values;
+    in property <[string]> units;
+    spacing: 0px;
+    for key[i] in root.keys: HorizontalLayout {
+        horizontal-stretch: 1;
+        spacing: 0px;
+        if i > 0: HorizontalLayout {
+            padding-left: 7px;
+            padding-right: 8px;
+            padding-top: 3px;
+            padding-bottom: 2px;
+            Rectangle { width: 1px; background: Theme.sep; }
+        }
+        Stat {
+            horizontal-stretch: 1;
+            key: key;
+            value: root.values[i];
+            unit: root.units[i];
+        }
+    }
+}
+
+// 命令框：注释 + export 命令 + 复制按钮
+export component CodeBox inherits Rectangle {
+    in property <string> comment;
+    in property <string> body;      // 命令中 export 之后的部分（export 单独高亮显示）
+    callback copy();
+    height: 60px;
+    border-radius: 12px;
+    background: Theme.soft;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 10px;
+        padding-top: 10px;
+        padding-bottom: 10px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.comment;
+                font-family: Theme.mono-font;
+                font-size: Theme.caption-size;
+                color: Theme.secondary;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                spacing: 0px;
+                Text {
+                    text: "export ";
+                    font-family: Theme.mono-font;
+                    font-size: Theme.caption-size;
+                    font-weight: 600;
+                    color: Theme.accent;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.body;
+                    font-family: Theme.mono-font;
+                    font-size: Theme.caption-size;
+                    color: Theme.label;
+                    overflow: elide;
+                }
+            }
+        }
+        IconButton {
+            width: 30px;
+            height: 30px;
+            y: (parent.height - self.height) / 2;
+            icon: "copy";
+            clicked => { root.copy(); }
+        }
+    }
+}
+
+// 卡片里的一行：标题（+小字）…… 右侧控件；除第一行外顶部有细线
+export component KvRow inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <color> sub-color: Theme.secondary;
+    in property <bool> first;
+    min-height: 50px;
+    if !root.first: Rectangle {
+        y: 0px;
+        height: 1px;
+        background: Theme.sep;
+    }
+    HorizontalLayout {
+        padding-top: 8px;
+        padding-bottom: 8px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text { text: root.title; font-size: Theme.body-size; color: Theme.label; }
+            if root.sub != "": Text {
+                text: root.sub;
+                font-size: Theme.caption-size;
+                color: root.sub-color;
+                overflow: elide;
+            }
+        }
+        @children
+    }
+}
+
+// 操作行：彩色图标 + 标题（+ 右侧小字），悬停浅底
+export component ActionRow inherits Rectangle {
+    in property <string> title;
+    in property <string> icon;
+    in property <string> tone;
+    in property <string> sub;
+    in property <bool> danger;
+    callback clicked();
+    height: 40px;
+    border-radius: 12px;
+    background: area.has-hover ? Theme.soft : transparent;
+    HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 10px;
+        spacing: 8px;
+        Tile {
+            icon: root.icon;
+            tone: root.tone;
+            size: 24px;
+            y: (parent.height - self.height) / 2;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            font-size: Theme.body-size;
+            color: root.danger ? Theme.red : Theme.label;
+            vertical-alignment: center;
+        }
+        if root.sub != "": Text {
+            text: root.sub;
+            font-size: Theme.caption-size;
+            color: Theme.secondary;
+            vertical-alignment: center;
+        }
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+// 设置窗口里的一行：图标方块 · 标题（+标签）/ 小字 …… 右侧控件
+export component SettingRow inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> sub-mono;
+    in property <string> icon;
+    in property <string> tone: "accent";
+    in property <bool> first;
+    in property <string> badge;
+    in property <bool> badge-ok;
+    min-height: 44px;
+    if !root.first: Rectangle {
+        x: 46px;
+        y: 0px;
+        width: parent.width - 46px;
+        height: 1px;
+        background: Theme.sep;
+    }
+    HorizontalLayout {
+        padding-left: 6px;
+        padding-right: 12px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 10px;
+        Tile {
+            icon: root.icon;
+            tone: root.tone;
+            y: (parent.height - self.height) / 2;
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            HorizontalLayout {
+                spacing: 6px;
+                alignment: start;
+                Text { text: root.title; font-size: Theme.body-size; color: Theme.label; vertical-alignment: center; }
+                if root.badge != "": Rectangle {
+                    width: badge-text.preferred-width + 12px;
+                    height: 18px;
+                    border-radius: 5px;
+                    background: root.badge-ok ? Theme.green.with-alpha(0.16) : Theme.red.with-alpha(0.14);
+                    badge-text := Text {
+                        text: root.badge;
+                        font-size: Theme.caption-size;
+                        font-weight: 600;
+                        color: root.badge-ok ? Theme.green : Theme.red;
+                    }
+                }
+            }
+            if root.sub != "": Text {
+                text: root.sub;
+                font-family: root.sub-mono ? Theme.mono-font : Theme.text-font;
+                font-size: Theme.caption-size;
+                color: Theme.secondary;
+            }
+        }
+        @children
+    }
+}
+
+// 分组容器（圆角 10）
+export component Group inherits Rectangle {
+    background: Theme.group;
+    border-radius: 10px;
+    border-width: 1px;
+    border-color: Theme.group-border;
+}
+
+// 侧边栏选中项：深色胶囊（深色模式下为浅色）
+component SelectedPill inherits Rectangle {
+    border-radius: 11px;
+    background: Theme.label;
+    drop-shadow-blur: 6px;
+    drop-shadow-offset-y: 2px;
+    drop-shadow-color: #00000040;
+}
+
+export component NavItem inherits Rectangle {
+    in property <string> text;
+    in property <string> icon;
+    in property <bool> selected;
+    callback clicked();
+    height: 38px;
+    property <color> ink: root.selected ? Theme.content.with-alpha(1) : Theme.label;
+    if root.selected: SelectedPill {
+        y: 1px;
+        height: parent.height - 3px;
+    }
+    if !root.selected && area.has-hover: Rectangle {
+        y: 1px;
+        height: parent.height - 3px;
+        border-radius: 11px;
+        background: Theme.fill2;
+    }
+    Icon {
+        x: 12px;
+        name: root.icon;
+        size: 17px;
+        ink: root.ink;
+    }
+    Text {
+        x: 40px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: 14px;
+        color: root.ink;
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+}
+
+export struct ServerRow {
+    name: string,
+    status: string,   // off | busy | on | err
+    trail: string,    // 延迟 / 连接中 / 失败
+    checked: bool,
+    visible: bool,
+}
+
+// 侧边栏服务器行：状态点 · 名称 · 延迟 · [悬停时的终端按钮] · 开关
+export component ServerItem inherits Rectangle {
+    in property <ServerRow> item;
+    in property <bool> selected;
+    in property <float> pulse;   // 连接中时状态点闪烁
+    callback clicked();
+    callback toggled(bool);
+    callback terminal();
+    height: 36px;
+    property <color> ink: root.selected ? Theme.content.with-alpha(1) : Theme.label;
+    property <color> dot: root.item.status == "on" ? Theme.green
+        : root.item.status == "busy" ? Theme.orange.with-alpha(0.35 + 0.65 * abs(cos(root.pulse * 180deg)))
+        : root.item.status == "err" ? Theme.red : Theme.tertiary;
+    property <bool> hovered: area.has-hover || term-area.has-hover || switch-area.has-hover;
+    if root.selected: SelectedPill {
+        y: 1px;
+        height: parent.height - 2px;
+    }
+    if !root.selected && root.hovered: Rectangle {
+        y: 1px;
+        height: parent.height - 2px;
+        border-radius: 11px;
+        background: Theme.fill2;
+    }
+    area := TouchArea {
+        mouse-cursor: pointer;
+        clicked => { root.clicked(); }
+    }
+    Rectangle {
+        x: 12.5px;
+        width: 7px;
+        height: 7px;
+        border-radius: 3.5px;
+        background: root.dot;
+    }
+    name-label := Text {
+        x: 28px;
+        width: max(0px, (root.hovered ? term.x : trail.visible ? trail.x : switch.x) - self.x - 6px);
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.item.name;
+        font-family: Theme.display-font;
+        font-size: 14.5px * Theme.display-scale;
+        color: root.ink;
+        overflow: elide;
+        if name-label.preferred-width > name-label.width: Tooltip { text: @markdown("\{root.item.name}"); }
+    }
+    trail := Text {
+        visible: !root.hovered && root.item.trail != "";
+        x: switch.x - self.width - 8px;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.item.trail;
+        font-family: Theme.text-font;
+        font-size: Theme.caption-size;
+        color: root.item.status == "err" ? Theme.red : root.ink.with-alpha(0.5);
+    }
+    term := Rectangle {
+        x: switch.x - 30px;
+        width: 24px;
+        height: 24px;
+        border-radius: 7px;
+        visible: root.hovered;
+        background: term-area.has-hover ? (root.selected ? root.ink.with-alpha(0.14) : Theme.group) : transparent;
+        Icon {
+            name: "term";
+            size: 15px;
+            ink: term-area.has-hover ? root.ink : root.ink.with-alpha(0.6);
+        }
+        term-area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.terminal(); }
+        }
+    }
+    switch := Rectangle {
+        x: parent.width - 40px;
+        width: 30px;
+        height: 18px;
+        border-radius: 9px;
+        background: root.item.checked ? Theme.green : (root.selected ? root.ink.with-alpha(0.22) : Theme.fill);
+        Rectangle {
+            x: root.item.checked ? 14px : 2px;
+            y: 2px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: #ffffff;
+            drop-shadow-blur: 1.5px;
+            drop-shadow-offset-y: 0.6px;
+            drop-shadow-color: #00000040;
+            animate x { duration: 140ms; easing: ease-out; }
+        }
+        switch-area := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { root.toggled(!root.item.checked); }
+        }
+    }
+}
+
+// 底部提示（HUD）
+export component Toast inherits Rectangle {
+    in property <string> text;
+    in property <bool> shown;
+    in property <bool> error;
+    width: min(680px, label.preferred-width + 56px);
+    height: max(34px, label.preferred-height + 14px);
+    border-radius: 10px;
+    background: Theme.toast;
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: 180ms; }
+    Rectangle {
+        x: 13px;
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.error ? Theme.red : transparent;
+        Icon {
+            name: root.error ? "alert" : "check";
+            size: 14px;
+            ink: root.error ? #ffffff : Theme.green;
+        }
+    }
+    label := Text {
+        x: 36px;
+        width: parent.width - 54px;
+        wrap: word-wrap;
+        height: parent.height;
+        vertical-alignment: center;
+        text: root.text;
+        font-size: Theme.body-size;
+        font-weight: 500;
+        color: Theme.toast-ink;
+    }
+}
+
+// 右上角窗口按钮
+export component CaptionButtons inherits HorizontalLayout {
+    in property <bool> maximized;
+    callback minimize();
+    callback toggle-maximize();
+    callback close();
+    spacing: 0px;
+    for kind in ["min", "max", "close"]: Rectangle {
+        width: 46px;
+        height: 34px;
+        background: touch.has-hover ? (kind == "close" ? #e81123 : Theme.fill2) : transparent;
+        Path {
+            width: 10px;
+            height: 10px;
+            viewbox-width: 10;
+            viewbox-height: 10;
+            stroke: touch.has-hover && kind == "close" ? #ffffff : Theme.label;
+            stroke-width: 1px;
+            fill: transparent;
+            commands: kind == "min" ? "M 0 5.5 L 10 5.5"
+                : kind == "close" ? "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5"
+                : root.maximized ? "M 2.5 0.5 L 9.5 0.5 L 9.5 7.5 M 0.5 2.5 L 7.5 2.5 L 7.5 9.5 L 0.5 9.5 Z"
+                : "M 0.5 0.5 L 9.5 0.5 L 9.5 9.5 L 0.5 9.5 Z";
+        }
+        touch := TouchArea {
+            clicked => {
+                if (kind == "min") { root.minimize(); }
+                else if (kind == "max") { root.toggle-maximize(); }
+                else { root.close(); }
+            }
+        }
+    }
+}

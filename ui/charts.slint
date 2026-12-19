@@ -1,0 +1,495 @@
+// 图表：网速图、今日去向分段横条、14 天柱状图。
+// 曲线、斜纹等几何形状由 Rust（src/charts.rs）计算成路径字符串，这里只负责绘制。
+
+import { Theme } from "theme.slint";
+import { ScrollView } from "std-widgets.slint";
+
+// ---------------------------------------------------------------- 网速图
+export struct ChartData {
+    // 坐标单位都是逻辑像素
+    pad-l: float,
+    right: float,
+    pad-t: float,
+    y0: float,       // 基线：下载在上、上传在下
+    bottom: float,
+    grid: string,    // 两条虚线网格
+    down-area: string,
+    up-area: string,
+    down-line: string,
+    up-line: string,
+    top-label: string,
+    mid-label: string,
+    up-label: string,
+    span-text: string,
+    has-data: bool,
+    dot-d-y: float,
+    dot-u-y: float,
+    show-u-dot: bool,
+    pulse: float,    // 0~1，实时圆点外圈的呼吸动画
+    hover: bool,
+    hover-x: float,
+    hover-dy: float,
+    hover-uy: float,
+    hover-line: string,
+    tip-x: float,
+    tip-y: float,
+    tip-time: string,
+    tip-down: string,
+    tip-up: string,
+}
+
+export component SpeedChart inherits Rectangle {
+    in property <ChartData> data;
+    out property <length> chart-width: self.width;
+    out property <length> chart-height: self.height;
+    out property <bool> hovering: touch.has-hover;
+    out property <length> pointer-x: touch.mouse-x;
+    min-height: 164px;
+    vertical-stretch: 1;
+    property <float> plot-w: max(1, root.data.right - root.data.pad-l);
+
+    // 曲线区：裁掉左右两侧
+    Rectangle {
+        x: root.data.pad-l * 1px;
+        width: root.plot-w * 1px;
+        clip: true;
+        if root.data.has-data: Rectangle {
+            y: root.data.pad-t * 1px;
+            height: max(1, root.data.y0 - root.data.pad-t) * 1px;
+            Path {
+                x: -root.data.pad-l * 1px;
+                y: -root.data.pad-t * 1px;
+                width: root.width;
+                height: root.height;
+                fit: preserve;
+                commands: root.data.down-area;
+                fill: @linear-gradient(180deg, Theme.accent.with-alpha(0.30) 0%, Theme.accent.with-alpha(0.08) 70%, Theme.accent.with-alpha(0.02) 100%);
+            }
+        }
+        if root.data.has-data: Rectangle {
+            y: root.data.y0 * 1px;
+            height: max(1, root.data.bottom - root.data.y0) * 1px;
+            Path {
+                x: -root.data.pad-l * 1px;
+                y: -root.data.y0 * 1px;
+                width: root.width;
+                height: root.height;
+                fit: preserve;
+                commands: root.data.up-area;
+                fill: @linear-gradient(180deg, Theme.green.with-alpha(0.04) 0%, Theme.green.with-alpha(0.30) 100%);
+            }
+        }
+        for glow in [{ w: 10, a: 0.06 }, { w: 6, a: 0.10 }]: Path {
+            visible: root.data.has-data;
+            x: -root.data.pad-l * 1px;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            fit: preserve;
+            commands: root.data.down-line;
+            stroke: Theme.accent.with-alpha(glow.a);
+            stroke-width: glow.w * 1px;
+            stroke-line-cap: round;
+        }
+        Path {
+            visible: root.data.has-data;
+            x: -root.data.pad-l * 1px;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            fit: preserve;
+            commands: root.data.down-line;
+            stroke: @linear-gradient(90deg, Theme.accent-light 0%, Theme.accent 55%, Theme.accent 100%);
+            stroke-width: 2.4px;
+            stroke-line-cap: round;
+        }
+        Path {
+            visible: root.data.has-data;
+            x: -root.data.pad-l * 1px;
+            y: 0;
+            width: root.width;
+            height: root.height;
+            fit: preserve;
+            commands: root.data.up-line;
+            stroke: Theme.green.with-alpha(0.9);
+            stroke-width: 1.7px;
+            stroke-line-cap: round;
+        }
+        // 左端渐隐
+        Rectangle {
+            x: 0;
+            width: parent.width * 8%;
+            background: @linear-gradient(90deg, Theme.group 0%, Theme.group.with-alpha(0) 100%);
+        }
+    }
+
+    // 网格、基线与刻度
+    Path {
+        width: 100%;
+        height: 100%;
+        fit: preserve;
+        commands: root.data.grid;
+        stroke: Theme.chart-grid;
+        stroke-width: 1px;
+    }
+    Rectangle {
+        x: root.data.pad-l * 1px;
+        y: root.data.y0 * 1px - 0.6px;
+        width: root.plot-w * 1px;
+        height: 1.2px;
+        background: Theme.sep;
+    }
+    for tick in [
+        { y: root.data.pad-t, t: root.data.top-label, up: false },
+        { y: (root.data.pad-t + root.data.y0) / 2, t: root.data.mid-label, up: false },
+        { y: root.data.y0, t: "0", up: false },
+        { y: root.data.bottom, t: root.data.up-label, up: true },
+    ]: Text {
+        x: 0;
+        y: tick.y * 1px - 8px;
+        width: root.data.pad-l * 1px - 8px;
+        height: 16px;
+        horizontal-alignment: right;
+        vertical-alignment: center;
+        text: tick.t;
+        font-size: 11px;
+        color: tick.up ? Theme.green.with-alpha(0.8) : Theme.tertiary;
+    }
+    Text {
+        x: root.data.pad-l * 1px;
+        y: root.height - 16px;
+        height: 16px;
+        vertical-alignment: center;
+        text: root.data.span-text;
+        font-size: 11px;
+        color: Theme.tertiary;
+    }
+    Text {
+        x: root.data.right * 1px - self.width;
+        y: root.height - 16px;
+        height: 16px;
+        vertical-alignment: center;
+        text: "现在";
+        font-size: 11px;
+        color: Theme.tertiary;
+    }
+
+    // 右端实时圆点（下载带呼吸光圈）
+    // 过期的最后一个样本仍保留历史曲线，但没有右端实时圆点（坐标为零）。
+    if root.data.has-data && root.data.dot-d-y >= root.data.pad-t: Rectangle {
+        property <length> r: (5 + 8 * root.data.pulse) * 1px;
+        x: root.data.right * 1px - self.r;
+        y: root.data.dot-d-y * 1px - self.r;
+        width: self.r * 2;
+        height: self.r * 2;
+        border-radius: self.r;
+        background: Theme.accent.with-alpha(0.35 * (1 - root.data.pulse));
+    }
+    if root.data.has-data && root.data.dot-d-y >= root.data.pad-t: Rectangle {
+        x: root.data.right * 1px - 6.5px;
+        y: root.data.dot-d-y * 1px - 6.5px;
+        width: 13px;
+        height: 13px;
+        border-radius: 6.5px;
+        background: Theme.accent;
+        border-width: 2px;
+        border-color: Theme.group;
+    }
+    if root.data.has-data && root.data.show-u-dot: Rectangle {
+        x: root.data.right * 1px - 5.5px;
+        y: root.data.dot-u-y * 1px - 5.5px;
+        width: 11px;
+        height: 11px;
+        border-radius: 5.5px;
+        background: Theme.green;
+        border-width: 2px;
+        border-color: Theme.group;
+    }
+
+    // 悬停：十字线、圆点和提示框
+    if root.data.hover: Path {
+        width: 100%;
+        height: 100%;
+        fit: preserve;
+        commands: root.data.hover-line;
+        stroke: Theme.tertiary;
+        stroke-width: 1px;
+    }
+    for p in [
+        { y: root.data.hover-dy, c: Theme.accent, r: 4.5 },
+        { y: root.data.hover-uy, c: Theme.green, r: 3.5 },
+    ]: Rectangle {
+        visible: root.data.hover;
+        x: (root.data.hover-x - p.r - 1) * 1px;
+        y: (p.y - p.r - 1) * 1px;
+        width: (p.r + 1) * 2px;
+        height: (p.r + 1) * 2px;
+        border-radius: (p.r + 1) * 1px;
+        background: Theme.group;
+        border-width: 2px;
+        border-color: p.c;
+    }
+    if root.data.hover: Rectangle {
+        x: max(0px, min(root.width - self.width, root.data.tip-x * 1px));
+        y: root.data.tip-y * 1px;
+        width: tip.preferred-width;
+        height: tip.preferred-height;
+        border-radius: 10px;
+        background: Theme.toast;
+        tip := VerticalLayout {
+            padding-left: 11px;
+            padding-right: 14px;
+            padding-top: 6px;
+            padding-bottom: 6px;
+            spacing: 0px;
+            Text {
+                height: 18px;
+                vertical-alignment: center;
+                text: root.data.tip-time;
+                font-size: Theme.caption-size;
+                font-weight: 600;
+                color: Theme.toast-ink;
+            }
+            for line in [{ c: Theme.accent, t: root.data.tip-down }, { c: Theme.green, t: root.data.tip-up }]: HorizontalLayout {
+                height: 18px;
+                spacing: 6px;
+                Rectangle {
+                    width: 7px;
+                    height: 7px;
+                    y: (parent.height - self.height) / 2;
+                    border-radius: 3.5px;
+                    background: line.c;
+                }
+                Text {
+                    vertical-alignment: center;
+                    text: line.t;
+                    font-size: Theme.caption-size;
+                    color: Theme.toast-ink;
+                }
+            }
+        }
+    }
+    touch := TouchArea { }
+}
+
+// ---------------------------------------------------------------- 今日去向
+export struct StackPart {
+    x: float,
+    w: float,
+    color: color,
+    light: color,
+    stripes: string,
+    hl: bool,
+    dim: bool,
+}
+
+export struct LegendItem {
+    name: string,
+    value: string,
+    color: color,
+}
+
+component LegendRow inherits HorizontalLayout {
+    in property <[LegendItem]> items;
+    height: 18px;
+    spacing: 16px;
+    alignment: start;
+    for item in root.items: HorizontalLayout {
+        spacing: 6px;
+        Rectangle {
+            width: 9px;
+            height: 9px;
+            y: (parent.height - self.height) / 2;
+            border-radius: 3px;
+            background: item.color;
+        }
+        Text {
+            vertical-alignment: center;
+            text: item.name;
+            font-size: Theme.caption-size;
+            color: Theme.secondary;
+        }
+        Text {
+            vertical-alignment: center;
+            text: item.value;
+            font-family: Theme.display-font;
+            font-size: 14px * Theme.display-scale;
+            color: Theme.label;
+        }
+    }
+}
+
+export component StackBar inherits Rectangle {
+    in property <[StackPart]> parts;
+    in property <[LegendItem]> legend1;
+    in property <[LegendItem]> legend2;
+    out property <length> bar-width: self.width;
+    callback pointer(length, length);
+    height: 78px;   // 横条 26 + 两行图例，图例多少都不改变高度
+    for part in root.parts: Rectangle {
+        x: part.x * 1px;
+        y: part.hl ? 0.5px : 2px;
+        width: part.w * 1px;
+        height: part.hl ? 25px : 22px;
+        border-radius: 5px;
+        clip: true;
+        background: part.light;
+        opacity: part.dim ? 0.3 : 1;
+        Path {
+            width: 100%;
+            height: 100%;
+            fit: preserve;
+            commands: part.stripes;
+            stroke: part.color;
+            stroke-width: 3px;
+        }
+    }
+    TouchArea {
+        height: 28px;
+        y: 0px;
+        moved => { root.pointer(self.mouse-x, self.mouse-y); }
+        changed has-hover => {
+            if (!self.has-hover) { root.pointer(-1px, -1px); }
+        }
+    }
+    // 只有实际字宽超出卡片时，才给横向滚动条留空间。
+    legend := ScrollView {
+        x: 0px;
+        y: 28px;
+        width: root.width;
+        height: 50px;
+        vertical-scrollbar-policy: always-off;
+        mouse-drag-pan-enabled: true;
+        content-width: max(first.preferred-width, second.preferred-width, self.visible-width);
+        content-height: self.visible-height;
+        property <bool> overflowed: self.content-width > self.visible-width;
+        first := LegendRow {
+            x: 0px;
+            y: legend.overflowed ? 0px : 8px;
+            width: self.preferred-width;
+            items: root.legend1;
+        }
+        second := LegendRow {
+            x: 0px;
+            y: legend.overflowed ? 18px : 30px;
+            width: self.preferred-width;
+            items: root.legend2;
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 最近 14 天
+export struct DayBar {
+    x: float,
+    y: float,
+    w: float,
+    h: float,
+    today: bool,
+    stripes: string,
+    hl: bool,
+}
+
+export struct DailyData {
+    bars: [DayBar],
+    avg-y: float,
+    avg-text: string,
+    avg-dash: string,
+    first-label: string,
+    tip: string,
+    tip-x: float,
+}
+
+export component DailyBars inherits Rectangle {
+    in property <DailyData> data;
+    out property <length> area-width: self.width;
+    out property <length> area-height: self.height;
+    callback pointer(length);
+    height: 122px;
+    for bar in root.data.bars: Rectangle {
+        x: bar.x * 1px;
+        y: bar.y * 1px;
+        width: bar.w * 1px;
+        height: bar.h * 1px;
+        visible: bar.h > 0;
+        border-radius: min(5px, bar.w * 0.5px, bar.h * 0.5px);
+        clip: true;
+        background: bar.today ? @linear-gradient(180deg, Theme.accent 0%, Theme.accent.darker(0.18) 100%)
+            : Theme.accent.mix(Theme.group, 0.06);
+        border-width: bar.today ? 0px : 1px;
+        border-color: Theme.accent.with-alpha(0.22);
+        if !bar.today: Path {
+            width: 100%;
+            height: 100%;
+            fit: preserve;
+            commands: bar.stripes;
+            stroke: Theme.accent-light.with-alpha(0.75);
+            stroke-width: 2px;
+        }
+        if bar.hl: Rectangle { background: #0000001e; }
+    }
+    Path {
+        width: 100%;
+        height: 100%;
+        fit: preserve;
+        commands: root.data.avg-dash;
+        stroke: Theme.tertiary;
+        stroke-width: 1.4px;
+    }
+    Rectangle {
+        x: 0;
+        y: root.data.avg-y * 1px - 17px;
+        width: avg.preferred-width + 6px;
+        height: 14px;
+        background: Theme.group;
+        avg := Text {
+            x: 0;
+            vertical-alignment: center;
+            text: root.data.avg-text;
+            font-size: 11px;
+            color: Theme.secondary;
+        }
+    }
+    Text {
+        x: 0;
+        y: root.height - 16px;
+        height: 16px;
+        vertical-alignment: center;
+        text: root.data.first-label;
+        font-size: 11px;
+        color: Theme.tertiary;
+    }
+    Text {
+        x: root.width - self.width;
+        y: root.height - 16px;
+        height: 16px;
+        vertical-alignment: center;
+        text: "今天";
+        font-size: 11px;
+        color: Theme.tertiary;
+    }
+    if root.data.tip != "": Rectangle {
+        x: max(0, min(root.width - self.width, root.data.tip-x * 1px - self.width / 2));
+        y: -6px;
+        width: tip.preferred-width + 16px;
+        height: 24px;
+        border-radius: 6px;
+        background: Theme.group;
+        border-width: 1px;
+        border-color: Theme.sep;
+        drop-shadow-blur: 6px;
+        drop-shadow-color: #0000001f;
+        tip := Text {
+            vertical-alignment: center;
+            horizontal-alignment: center;
+            text: root.data.tip;
+            font-size: Theme.caption-size;
+            color: Theme.label;
+        }
+    }
+    TouchArea {
+        moved => { root.pointer(self.mouse-x); }
+        changed has-hover => {
+            if (!self.has-hover) { root.pointer(-1px); }
+        }
+    }
+}

@@ -1,0 +1,23 @@
+# Rust 编译产物
+/target/
+
+# 安装包输出
+/dist/
+
+# IDE
+.vs/
+.vscode/
+.idea/
+
+# Python 测试缓存
+__pycache__/
+
+# 私有字体（专有授权，不能进公开仓库）：本地编译时有就使用，没有则用开源字体
+/assets/fonts/private/
+
+# 旧版字体工具生成的子集，4.0.2 安装器只使用完整字库
+/assets/fonts/SarasaUiSC-SemiBold-UI.ttf
+
+# 演示目录只跟踪示例主机，忽略运行时的本地设置及凭据
+/tests/demo/*
+!/tests/demo/config

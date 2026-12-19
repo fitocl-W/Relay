@@ -1,0 +1,365 @@
+// 对话框：窗口内的居中浮层（添加 / 编辑服务器、确认删除、设置）。
+
+import { AboutSlint, ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Button, Group, Segmented, SettingRow, SpinField, TextField, TintPicker } from "widgets.slint";
+
+// 半透明遮罩 + 居中的对话框外壳
+export component DialogShell inherits Rectangle {
+    in property <length> dialog-width;
+    in property <length> dialog-height;
+    callback dismiss();
+    background: Theme.dark ? #0000008c : #00000047;
+    TouchArea { }   // 挡住下层的点击
+    Rectangle {
+        width: min(root.dialog-width, root.width - 24px);
+        height: min(root.dialog-height, root.height - 24px);   // 窗口很矮时不超出窗口
+        clip: true;
+        border-radius: 14px;
+        background: Theme.content.with-alpha(1);
+        border-width: 1px;
+        border-color: Theme.group-border;
+        drop-shadow-blur: 30px;
+        drop-shadow-offset-y: 10px;
+        drop-shadow-color: #00000059;
+        @children
+        Rectangle {
+            x: parent.width - 40px;
+            y: 8px;
+            width: 30px;
+            height: 26px;
+            border-radius: 6px;
+            background: close-area.has-hover ? Theme.fill2 : transparent;
+            Path {
+                width: 10px;
+                height: 10px;
+                viewbox-width: 10;
+                viewbox-height: 10;
+                commands: "M 0.5 0.5 L 9.5 9.5 M 9.5 0.5 L 0.5 9.5";
+                stroke: Theme.label;
+                stroke-width: 1px;
+            }
+            close-area := TouchArea {
+                mouse-cursor: pointer;
+                clicked => { root.dismiss(); }
+            }
+        }
+    }
+}
+
+// 表单的一行：标题（+小字）…… 输入框
+component FormRow inherits Rectangle {
+    in property <string> title;
+    in property <string> sub;
+    in property <bool> first;
+    min-height: 44px;
+    if !root.first: Rectangle {
+        x: 12px;
+        y: 0px;
+        width: parent.width - 12px;
+        height: 1px;
+        background: Theme.sep;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        padding-top: 4px;
+        padding-bottom: 4px;
+        spacing: 10px;
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: 1px;
+            Text { text: root.title; font-size: Theme.body-size; color: Theme.label; }
+            if root.sub != "": Text { text: root.sub; font-size: Theme.caption-size; color: Theme.secondary; }
+        }
+        @children
+    }
+}
+
+export component ServerDialog inherits DialogShell {
+    in property <bool> editing;
+    in-out property <string> alias;
+    in-out property <string> host;
+    in-out property <string> port;
+    in-out property <string> user;
+    in-out property <string> password;
+    in property <string> error;
+    callback save();
+    callback cancel();
+    dialog-width: 500px;
+    dialog-height: 430px;
+    dismiss => { root.cancel(); }
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 22px;
+        padding-bottom: 20px;
+        spacing: 6px;
+        Text { text: root.editing ? "编辑服务器" : "添加服务器"; font-size: 18px; font-weight: 600; color: Theme.label; }
+        Text { text: "用于建立代理连接的 SSH 信息"; font-size: Theme.body-size; color: Theme.secondary; }
+        Rectangle { height: 8px; }
+        Group {
+            VerticalLayout {
+                FormRow {
+                    title: "名称";
+                    sub: "即 ~/.ssh/config 中的 Host";
+                    first: true;
+                    TextField {
+                        width: 230px;
+                        y: (parent.height - self.height) / 2;
+                        text <=> root.alias;
+                        placeholder: "例如：server1";
+                        accepted => { root.save(); }
+                    }
+                }
+                FormRow {
+                    title: "主机";
+                    sub: "IP 或域名";
+                    TextField {
+                        width: 230px;
+                        y: (parent.height - self.height) / 2;
+                        text <=> root.host;
+                        mono: true;
+                        placeholder: "例如：192.168.1.100";
+                        accepted => { root.save(); }
+                    }
+                }
+                FormRow {
+                    title: "端口";
+                    TextField {
+                        width: 90px;
+                        y: (parent.height - self.height) / 2;
+                        text <=> root.port;
+                        mono: true;
+                        placeholder: "22";
+                        accepted => { root.save(); }
+                    }
+                }
+            }
+        }
+        Rectangle { height: 2px; }
+        Text { text: "登录"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
+        Group {
+            VerticalLayout {
+                FormRow {
+                    title: "用户";
+                    first: true;
+                    TextField {
+                        width: 230px;
+                        y: (parent.height - self.height) / 2;
+                        text <=> root.user;
+                        mono: true;
+                        placeholder: "例如：root";
+                        accepted => { root.save(); }
+                    }
+                }
+                FormRow {
+                    title: "密码";
+                    TextField {
+                        width: 230px;
+                        y: (parent.height - self.height) / 2;
+                        text <=> root.password;
+                        password: true;
+                        show-eye: true;
+                        placeholder: "留空则使用 SSH 密钥登录";
+                        accepted => { root.save(); }
+                    }
+                }
+            }
+        }
+        if root.error != "": Text { text: root.error; font-size: Theme.caption-size; color: Theme.red; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Button { text: "取消"; button-height: 30px; clicked => { root.cancel(); } }
+            Button { text: "保存"; kind: "primary"; button-height: 30px; clicked => { root.save(); } }
+        }
+    }
+}
+
+export component ConfirmDialog inherits DialogShell {
+    in property <string> title;
+    in property <string> message;
+    in property <string> confirm-text: "删除";
+    callback confirm();
+    callback cancel();
+    dialog-width: 380px;
+    dialog-height: 190px;
+    dismiss => { root.cancel(); }
+    VerticalLayout {
+        padding-left: 24px;
+        padding-right: 24px;
+        padding-top: 22px;
+        padding-bottom: 20px;
+        spacing: 8px;
+        Text { text: root.title; font-size: 18px; font-weight: 600; color: Theme.label; }
+        Text { text: root.message; font-size: Theme.body-size; color: Theme.secondary; wrap: word-wrap; }
+        Rectangle { vertical-stretch: 1; }
+        HorizontalLayout {
+            spacing: 10px;
+            alignment: end;
+            Button { text: "取消"; button-height: 30px; clicked => { root.cancel(); } }
+            Button { text: root.confirm-text; kind: "danger"; button-height: 30px; clicked => { root.confirm(); } }
+        }
+    }
+}
+
+export component SettingsDialog inherits DialogShell {
+    in property <string> proxy-text;
+    in property <int> proxy-state;          // 0 检测中 / 1 可用 / 2 不可用
+    in-out property <int> base-port;
+    in-out property <int> appearance;       // 0 浅色 / 1 深色 / 2 跟随系统
+    in-out property <string> tint;
+    in-out property <int> close-action;     // 0 系统托盘 / 1 退出程序
+    in property <string> version;
+    callback redetect();
+    callback port-committed(int);
+    callback appearance-changed(int);
+    callback tint-changed(string);
+    callback close-action-changed(int);
+    callback done();
+    dialog-width: 560px;
+    dialog-height: 660px;
+    function finish() {
+        port-field.commit();
+        root.done();
+    }
+    VerticalLayout {
+        padding-top: 22px;
+        padding-bottom: 22px;
+        spacing: 6px;
+        HorizontalLayout {
+            padding-left: 26px;
+            Text { text: "设置"; font-size: 18px; font-weight: 600; color: Theme.label; }
+        }
+        // 只滚动中间的设置项，标题和完成按钮始终可见。
+        settings-scroll := ScrollView {
+            horizontal-scrollbar-policy: always-off;
+            content-width: self.visible-width;
+            content-height: max(self.visible-height, settings-body.min-height);
+            changed visible-height => {
+                self.content-y = max(self.content-y, self.visible-height - self.content-height);
+            }
+            settings-body := VerticalLayout {
+                width: settings-scroll.visible-width;
+                padding-left: 26px;
+                padding-right: 26px;
+                spacing: 6px;
+                Rectangle { height: 6px; }
+                Text { text: "本地代理"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
+                Group {
+                    VerticalLayout {
+                        SettingRow {
+                            title: "本地代理";
+                            sub: root.proxy-text;
+                            sub-mono: root.proxy-state == 1;
+                            badge: root.proxy-state == 0 ? "" : root.proxy-state == 1 ? "可用" : "不可用";
+                            badge-ok: root.proxy-state == 1;
+                            icon: "globe";
+                            tone: "accent";
+                            first: true;
+                            Button {
+                                y: (parent.height - self.height) / 2;
+                                text: "重新检测";
+                                icon: "refresh";
+                                clicked => { root.redetect(); }
+                            }
+                        }
+                        SettingRow {
+                            title: "起始远程端口";
+                            sub: "连接时从此端口开始寻找可用端口";
+                            icon: "port";
+                            tone: "orange";
+                            port-field := SpinField {
+                                y: (parent.height - self.height) / 2;
+                                minimum: 1024;
+                                value <=> root.base-port;
+                                committed(v) => { root.port-committed(v); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 10px; }
+                Text { text: "外观"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
+                Group {
+                    VerticalLayout {
+                        SettingRow {
+                            title: "外观";
+                            icon: "appear";
+                            tone: "gray";
+                            first: true;
+                            Segmented {
+                                y: (parent.height - self.height) / 2;
+                                labels: ["浅色", "深色", "跟随系统"];
+                                index <=> root.appearance;
+                                changed(i) => { root.appearance-changed(i); }
+                            }
+                        }
+                        SettingRow {
+                            title: "主题色";
+                            sub: "浅色模式下整套配色，深色模式下只换强调色";
+                            icon: "palette";
+                            tone: "accent";
+                            TintPicker {
+                                y: (parent.height - 24px) / 2;
+                                height: 24px;
+                                current <=> root.tint;
+                                tints: [
+                                    { key: "default", name: "默认", a: #4f86ff, b: #2f6bf0 },
+                                    { key: "lavender", name: "薰衣草", a: #a58bef, b: #7c62d4 },
+                                    { key: "matcha", name: "抹茶", a: #9ad47b, b: #6aa84f },
+                                    { key: "apricot", name: "杏橙", a: #ffb07c, b: #f08a4b },
+                                    { key: "sakura", name: "樱花", a: #ff9fb3, b: #ea6f8c },
+                                ];
+                                changed(key) => { root.tint-changed(key); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 10px; }
+                Text { text: "窗口"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
+                Group {
+                    VerticalLayout {
+                        SettingRow {
+                            title: "关闭按钮";
+                            sub: "托盘保持连接；退出会断开所有连接";
+                            icon: "window";
+                            tone: "teal";
+                            first: true;
+                            Segmented {
+                                y: (parent.height - self.height) / 2;
+                                labels: ["系统托盘", "退出程序"];
+                                index <=> root.close-action;
+                                changed(i) => { root.close-action-changed(i); }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 10px; }
+                Text { text: "关于"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
+                Group {
+                    HorizontalLayout {
+                        padding: 12px;
+                        spacing: 12px;
+                        VerticalLayout {
+                            alignment: center;
+                            spacing: 2px;
+                            Text { text: "Relay " + root.version; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
+                            Text { text: "MIT 许可证 · github.com/fitocl-W/Relay"; font-size: Theme.caption-size; color: Theme.secondary; }
+                        }
+                        Rectangle { horizontal-stretch: 1; }
+                        AboutSlint { }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-right: 26px;
+            Button { text: "完成"; kind: "dark"; button-height: 34px; clicked => { root.finish(); } }
+        }
+    }
+}

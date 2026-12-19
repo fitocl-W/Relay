@@ -1,0 +1,504 @@
+// 页面：总览、服务器详情。布局与 Python 版 3.3.4 一致。
+
+import { ScrollView } from "std-widgets.slint";
+import { Theme } from "theme.slint";
+import { Card, CardHead, StatePill, Segmented, Switch, Button, IconButton, StatsRow, CodeBox, KvRow, ActionRow } from "widgets.slint";
+import { ChartData, SpeedChart, StackPart, LegendItem, StackBar, DailyData, DailyBars } from "charts.slint";
+
+export struct SpeedData {
+    cap: string,
+    value: string,
+    unit: string,
+    down: string,
+    up: string,
+    chip: string,
+    chip-color: string,
+    chip-text: string,
+    peak: string,       // 详情页：本次峰值 / 平均速度 / 已连接时长
+    avg: string,
+    elapsed: string,
+}
+
+export struct CommandItem {
+    alias: string,
+    command: string,   // 完整命令（复制用）
+    body: string,      // export 之后的部分（显示用）
+}
+
+export struct OverviewData {
+    stat-values: [string],
+    stat-units: [string],
+    stack-hint: string,
+    commands: [CommandItem],
+}
+
+export struct ServerData {
+    status: string,
+    status-color: string,   // 副标题颜色：green / orange / red / ""
+    checked: bool,
+    address: string,
+    port: string,
+    latency: string,
+    stat-values: [string],
+    stat-units: [string],
+    command: string,
+    command-body: string,
+}
+
+// 网速卡：左栏大号数字，右侧网速图
+export component SpeedCard inherits Card {
+    cached: false;
+    in property <string> title;
+    in property <SpeedData> speed;
+    in property <ChartData> chart;
+    in property <bool> mini;            // 详情页显示 本次峰值 / 平均速度 / 已连接时长
+    in-out property <int> range-index;
+    out property <length> chart-width: chart-view.chart-width;
+    out property <length> chart-height: chart-view.chart-height;
+    out property <bool> chart-hovering: chart-view.hovering;
+    out property <length> chart-pointer-x: chart-view.pointer-x;
+    callback range-changed(int);
+    vertical-stretch: 1;
+
+    property <length> left-width: 216px;
+    // 大数字超出左栏时自动缩小（最小 32px）
+    property <length> hero-max: 80px * Theme.display-scale;
+    property <length> unit-size: 20px * Theme.display-scale;
+    property <length> hero-size: max(32px, min(root.hero-max,
+        root.hero-max * (root.left-width - unit-probe.preferred-width - 10px) / max(1px, hero-probe.preferred-width)));
+    hero-probe := Text {
+        visible: false;
+        text: root.speed.value;
+        font-family: Theme.display-font;
+        font-size: root.hero-max;
+    }
+    unit-probe := Text {
+        visible: false;
+        text: root.speed.unit;
+        font-family: Theme.display-font;
+        font-size: root.unit-size;
+    }
+
+    HorizontalLayout {
+        padding-left: 24px;
+        padding-right: 22px;
+        padding-top: 20px;
+        padding-bottom: 16px;
+        spacing: 24px;
+        Rectangle {
+            width: root.left-width;
+            cache-rendering-hint: true;
+            VerticalLayout {
+                spacing: 2px;
+                Text { text: root.title; font-size: 15px; font-weight: 600; color: Theme.label; }
+                Text { text: root.speed.cap; font-size: Theme.caption-size; color: Theme.secondary; overflow: elide; }
+                Rectangle { vertical-stretch: 1; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    Text {
+                        text: root.speed.value;
+                        font-family: Theme.display-font;
+                        font-size: root.hero-size;
+                        color: Theme.label;
+                    }
+                    VerticalLayout {
+                        alignment: end;
+                        padding-bottom: max(0px, (root.hero-size - root.unit-size) * Theme.display-descent);
+                        Text {
+                            text: root.speed.unit;
+                            font-family: Theme.display-font;
+                            font-size: root.unit-size;
+                            color: Theme.secondary;
+                        }
+                    }
+                }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 4px;
+                    Text { text: "↓"; font-size: Theme.body-size; font-weight: 600; color: Theme.accent; }
+                    Text { text: root.speed.down; font-size: Theme.body-size; font-weight: 600; color: Theme.secondary; }
+                    Rectangle { width: 14px; }
+                    Text { text: "↑"; font-size: Theme.body-size; font-weight: 600; color: Theme.green; }
+                    Text { text: root.speed.up; font-size: Theme.body-size; font-weight: 600; color: Theme.secondary; }
+                }
+                Rectangle { vertical-stretch: 1; }
+                if root.mini: VerticalLayout {
+                    spacing: 6px;
+                    padding-bottom: 16px;
+                    for row in [
+                        { k: "本次峰值", v: root.speed.peak },
+                        { k: "平均速度", v: root.speed.avg },
+                        { k: "已连接时长", v: root.speed.elapsed },
+                    ]: HorizontalLayout {
+                        spacing: 8px;
+                        Text { text: row.k; font-size: Theme.body-size; color: Theme.secondary; }
+                        Rectangle { horizontal-stretch: 1; }
+                        Text { text: row.v; font-size: Theme.body-size; font-weight: 600; color: Theme.secondary; }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    StatePill { text: root.speed.chip; tone: root.speed.chip-color; }
+                    Text {
+                        text: root.speed.chip-text;
+                        font-size: Theme.caption-size;
+                        color: Theme.secondary;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 12px;
+                HorizontalLayout {
+                    spacing: 5px;
+                    alignment: start;
+                    Text { text: "━"; font-size: Theme.caption-size; color: Theme.accent; vertical-alignment: center; }
+                    Text { text: "下载"; font-size: Theme.caption-size; color: Theme.secondary; vertical-alignment: center; }
+                    Rectangle { width: 8px; }
+                    Text { text: "━"; font-size: Theme.caption-size; color: Theme.green; vertical-alignment: center; }
+                    Text { text: "上传"; font-size: Theme.caption-size; color: Theme.secondary; vertical-alignment: center; }
+                }
+                Rectangle { horizontal-stretch: 1; }
+                Segmented {
+                    labels: ["1 分钟", "10 分钟", "1 小时"];
+                    index <=> root.range-index;
+                    changed(i) => { root.range-changed(i); }
+                }
+            }
+            chart-view := SpeedChart { data: root.chart; }
+        }
+    }
+}
+
+component CommandsEmpty inherits Rectangle {
+    in property <string> text;
+    border-radius: 12px;
+    background: Theme.soft;
+    Text {
+        text: root.text;
+        font-size: Theme.caption-size;
+        color: Theme.secondary;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        wrap: word-wrap;
+    }
+}
+
+export component OverviewPage inherits VerticalLayout {
+    in property <bool> proxy-missing;
+    in property <SpeedData> speed;
+    in property <ChartData> chart;
+    in property <OverviewData> data;
+    in property <[StackPart]> stack-parts;
+    in property <[LegendItem]> legend1;
+    in property <[LegendItem]> legend2;
+    in property <DailyData> daily;
+    in-out property <int> range-index;
+    out property <length> chart-width: speed-card.chart-width;
+    out property <length> chart-height: speed-card.chart-height;
+    out property <bool> chart-hovering: speed-card.chart-hovering;
+    out property <length> chart-pointer-x: speed-card.chart-pointer-x;
+    out property <length> stack-width: stack.bar-width;
+    out property <length> daily-width: daily-view.area-width;
+    out property <length> daily-height: daily-view.area-height;
+    callback range-changed(int);
+    callback stack-pointer(length, length);
+    callback daily-pointer(length);
+    callback copy-all();
+    callback copy-command(string, string);
+    padding: 18px;
+    spacing: 16px;
+
+    speed-card := SpeedCard {
+        title: "实时";
+        speed: root.speed;
+        chart: root.chart;
+        range-index <=> root.range-index;
+        range-changed(i) => { root.range-changed(i); }
+    }
+    Card {
+        VerticalLayout {
+            padding-left: 22px;
+            padding-right: 22px;
+            padding-top: 20px;
+            padding-bottom: 20px;
+            spacing: 0px;
+            CardHead { title: "流量"; cap: "今日按服务器分布"; }
+            Rectangle { height: 12px; }
+            StatsRow {
+                keys: ["今日", "本次连接", "累计"];
+                values: root.data.stat-values;
+                units: root.data.stat-units;
+            }
+            Rectangle { height: 18px; }
+            HorizontalLayout {
+                Text { text: "今日去向"; font-size: Theme.caption-size; color: Theme.secondary; }
+                Rectangle { horizontal-stretch: 1; }
+                Text { text: root.data.stack-hint; font-size: Theme.caption-size; color: Theme.secondary; overflow: elide; }
+            }
+            Rectangle { height: 6px; }
+            stack := StackBar {
+                parts: root.stack-parts;
+                legend1: root.legend1;
+                legend2: root.legend2;
+                pointer(x, y) => { root.stack-pointer(x, y); }
+            }
+        }
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        Card {
+            horizontal-stretch: 118;
+            preferred-width: 0px;   // 按 118:100 分配全部宽度，不受内容长短影响
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 20px;
+                padding-bottom: 20px;
+                spacing: 0px;
+                CardHead {
+                    title: "最近 14 天";
+                    Text { text: "每日流量"; font-size: Theme.caption-size; color: Theme.secondary; vertical-alignment: center; }
+                }
+                Rectangle { min-height: 12px; vertical-stretch: 1; }
+                daily-view := DailyBars {
+                    data: root.daily;
+                    pointer(x) => { root.daily-pointer(x); }
+                }
+            }
+        }
+        Card {
+            horizontal-stretch: 100;
+            preferred-width: 0px;   // 按 118:100 分配全部宽度，不受内容长短影响
+            VerticalLayout {
+                padding-left: 22px;
+                padding-right: 22px;
+                padding-top: 20px;
+                padding-bottom: 20px;
+                spacing: 0px;
+                CardHead {
+                    title: "环境变量命令";
+                    cap: "粘贴到服务器终端即可走代理";
+                    Button {
+                        text: "全部复制";
+                        kind: "link";
+                        y: 0;
+                        clicked => { root.copy-all(); }
+                    }
+                }
+                Rectangle { height: 12px; }
+                if root.data.commands.length == 0: CommandsEmpty {
+                    height: 130px;
+                    text: root.proxy-missing ? "本地代理不可用，恢复后可复制命令"
+                        : "连接服务器后，这里会生成代理环境变量命令";
+                }
+                if root.data.commands.length > 0: ScrollView {
+                    height: 130px;   // 固定两条命令的高度，更多时出现滚动条
+                    VerticalLayout {
+                        spacing: 10px;
+                        padding-right: 6px;
+                        alignment: start;
+                        for cmd in root.data.commands: CodeBox {
+                            comment: "# " + cmd.alias;
+                            body: cmd.body;
+                            copy => { root.copy-command(cmd.alias, cmd.command); }
+                        }
+                    }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}
+
+export component ServerPage inherits VerticalLayout {
+    in property <string> alias;
+    in property <SpeedData> speed;
+    in property <ChartData> chart;
+    in property <ServerData> data;
+    in property <string> terminal-hint;   // Windows：Windows Terminal · 自动复制密码；macOS：终端 · 自动复制密码
+    in-out property <int> range-index;
+    out property <length> chart-width: speed-card.chart-width;
+    out property <length> chart-height: speed-card.chart-height;
+    out property <bool> chart-hovering: speed-card.chart-hovering;
+    out property <length> chart-pointer-x: speed-card.chart-pointer-x;
+    callback range-changed(int);
+    callback toggled(bool);
+    callback copy-ssh();
+    callback copy-command(string, string);
+    callback terminal();
+    callback copy-password();
+    callback edit();
+    callback delete();
+    padding: 18px;
+    spacing: 16px;
+
+    speed-card := SpeedCard {
+        title: "网速";
+        mini: true;
+        speed: root.speed;
+        chart: root.chart;
+        range-index <=> root.range-index;
+        range-changed(i) => { root.range-changed(i); }
+    }
+    HorizontalLayout {
+        spacing: 16px;
+        VerticalLayout {
+            horizontal-stretch: 118;
+            preferred-width: 0px;   // 按 118:100 分配全部宽度，不受内容长短影响
+            spacing: 16px;
+            Card {
+                VerticalLayout {
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    padding-top: 20px;
+                    padding-bottom: 10px;
+                    spacing: 0px;
+                    CardHead { title: "连接"; cap: "SSH 反向代理"; }
+                    Rectangle { height: 4px; }
+                    KvRow {
+                        title: "连接";
+                        first: true;
+                        sub: root.data.status;
+                        sub-color: root.data.status-color == "green" ? Theme.green
+                            : root.data.status-color == "orange" ? Theme.orange
+                            : root.data.status-color == "red" ? Theme.red : Theme.secondary;
+                        Switch {
+                            y: (parent.height - self.height) / 2;
+                            checked: root.data.checked;
+                            toggled(on) => { root.toggled(on); }
+                        }
+                    }
+                    KvRow {
+                        title: "地址";
+                        address := Text {
+                            text: root.data.address;
+                            font-family: Theme.mono-font;
+                            font-size: Theme.caption-size;
+                            color: Theme.secondary;
+                            vertical-alignment: center;
+                            overflow: elide;
+                            if address.preferred-width > address.width: Tooltip { text: @markdown("\{root.data.address}"); }
+                        }
+                        IconButton {
+                            width: 28px;
+                            height: 28px;
+                            y: (parent.height - self.height) / 2;
+                            icon: "copy";
+                            clicked => { root.copy-ssh(); }
+                        }
+                    }
+                    KvRow {
+                        title: "远程端口";
+                        sub: "下次连接优先使用此端口";
+                        Text {
+                            text: root.data.port;
+                            font-weight: 500;
+                            font-size: Theme.caption-size;
+                            color: Theme.secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                    KvRow {
+                        title: "延迟";
+                        Text {
+                            text: root.data.latency;
+                            font-weight: 500;
+                            font-size: Theme.caption-size;
+                            color: Theme.secondary;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+            Card {
+                VerticalLayout {
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    padding-top: 20px;
+                    padding-bottom: 20px;
+                    spacing: 0px;
+                    CardHead { title: "流量"; cap: "这台服务器"; }
+                    Rectangle { height: 12px; }
+                    StatsRow {
+                        keys: ["本次连接", "今日", "累计"];
+                        values: root.data.stat-values;
+                        units: root.data.stat-units;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 100;
+            preferred-width: 0px;   // 按 118:100 分配全部宽度，不受内容长短影响
+            spacing: 16px;
+            Card {
+                VerticalLayout {
+                    padding-left: 22px;
+                    padding-right: 22px;
+                    padding-top: 20px;
+                    padding-bottom: 20px;
+                    spacing: 0px;
+                    CardHead { title: "环境变量命令"; cap: "粘贴到这台服务器的终端"; }
+                    Rectangle { height: 12px; }
+                    if root.data.command != "": CodeBox {
+                        comment: "# " + root.alias;
+                        body: root.data.command-body;
+                        copy => { root.copy-command(root.alias, root.data.command); }
+                    }
+                    if root.data.command == "": CommandsEmpty {
+                        height: 60px;
+                        text: root.speed.chip == "代理不可用" ? "本地代理不可用，恢复后可复制命令"
+                            : "连接后生成这台服务器的代理命令";
+                    }
+                }
+            }
+            Card {
+                vertical-stretch: 1;
+                VerticalLayout {
+                    padding-left: 18px;
+                    padding-right: 18px;
+                    padding-top: 20px;
+                    padding-bottom: 14px;
+                    spacing: 2px;
+                    CardHead { title: "操作"; }
+                    Rectangle { height: 6px; }
+                    ActionRow {
+                        title: "打开终端";
+                        icon: "term";
+                        tone: "teal";
+                        sub: root.terminal-hint;
+                        clicked => { root.terminal(); }
+                    }
+                    ActionRow {
+                        title: "复制密码";
+                        icon: "key";
+                        tone: "orange";
+                        clicked => { root.copy-password(); }
+                    }
+                    ActionRow {
+                        title: "编辑服务器";
+                        icon: "pen";
+                        tone: "accent";
+                        clicked => { root.edit(); }
+                    }
+                    ActionRow {
+                        title: "删除服务器";
+                        icon: "trash";
+                        tone: "red";
+                        danger: true;
+                        clicked => { root.delete(); }
+                    }
+                    Rectangle { vertical-stretch: 1; }
+                }
+            }
+        }
+    }
+}
