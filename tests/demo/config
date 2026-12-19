@@ -3,11 +3,6 @@ Host 4090
     User root
     Port 22
 
-Host lyb
-    HostName lyb.example.com
-    User ubuntu
-    Port 2222
-
 Host a100
     HostName 192.0.2.100
     User root

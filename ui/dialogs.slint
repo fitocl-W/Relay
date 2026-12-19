@@ -221,7 +221,7 @@ export component SettingsDialog inherits DialogShell {
     callback close-action-changed(int);
     callback done();
     dialog-width: 560px;
-    dialog-height: 660px;
+    dialog-height: 724px;
     function finish() {
         port-field.commit();
         root.done();
@@ -340,17 +340,58 @@ export component SettingsDialog inherits DialogShell {
                 Rectangle { height: 10px; }
                 Text { text: "关于"; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
                 Group {
-                    HorizontalLayout {
-                        padding: 12px;
-                        spacing: 12px;
-                        VerticalLayout {
-                            alignment: center;
-                            spacing: 2px;
-                            Text { text: "Relay " + root.version; font-size: Theme.body-size; font-weight: 600; color: Theme.label; }
-                            Text { text: "MIT 许可证 · github.com/fitocl-W/Relay"; font-size: Theme.caption-size; color: Theme.secondary; }
+                    // 上：Relay 本身；下：许可证与 Slint 署名（AboutSlint 自带 12px 内边距，
+                    // 所以右边距只留 4px，徽标右缘与上方 GitHub 按钮对齐）
+                    VerticalLayout {
+                        padding-left: 16px;
+                        padding-right: 4px;
+                        padding-top: 16px;
+                        padding-bottom: 4px;
+                        spacing: 0px;
+                        HorizontalLayout {
+                            padding-right: 12px;
+                            spacing: 12px;
+                            Image {
+                                source: @image-url("../assets/icon-256.png");
+                                width: 40px;
+                                height: 40px;
+                            }
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: "Relay " + root.version; font-size: 15px; font-weight: 600; color: Theme.label; }
+                                Text { text: "经 SSH 反向转发，让服务器借用本机代理上网"; font-size: Theme.caption-size; color: Theme.secondary; }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            VerticalLayout {
+                                alignment: center;
+                                Button {
+                                    text: "GitHub";
+                                    button-height: 28px;
+                                    clicked => { Platform.open-url("https://github.com/fitocl-W/Relay"); }
+                                }
+                            }
                         }
-                        Rectangle { horizontal-stretch: 1; }
-                        AboutSlint { }
+                        Rectangle { height: 16px; }
+                        HorizontalLayout {
+                            padding-right: 12px;
+                            Rectangle { height: 1px; background: Theme.sep; }
+                        }
+                        Rectangle { height: 4px; }
+                        HorizontalLayout {
+                            VerticalLayout {
+                                alignment: center;
+                                spacing: 2px;
+                                Text { text: "MIT 许可证"; font-size: Theme.body-size; color: Theme.label; }
+                                Text { text: "界面基于 Slint 构建"; font-size: Theme.caption-size; color: Theme.secondary; }
+                            }
+                            Rectangle { horizontal-stretch: 1; }
+                            // 徽标宽 132px（原图 212×97），加上 AboutSlint 的内边距和版本号文字
+                            AboutSlint {
+                                width: 156px;
+                                height: 120px;
+                            }
+                        }
                     }
                 }
                 Rectangle { vertical-stretch: 1; }

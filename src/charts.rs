@@ -682,7 +682,7 @@ mod tests {
     fn stack_and_daily() {
         let inputs = vec![
             StackInput { name: "4090".into(), bytes: 8.1 * 1024.0 * MB, color: Color::from_rgb_u8(47, 107, 240) },
-            StackInput { name: "lyb".into(), bytes: 1.2 * 1024.0 * MB, color: Color::from_rgb_u8(91, 107, 140) },
+            StackInput { name: "a100".into(), bytes: 1.2 * 1024.0 * MB, color: Color::from_rgb_u8(91, 107, 140) },
         ];
         let out = stack(&inputs, 1000.0, Color::from_rgb_u8(255, 255, 255), Some(10.0));
         assert!(out.hint.starts_with("4090 · 8.1 GB · 87%"));
