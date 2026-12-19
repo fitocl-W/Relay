@@ -10,7 +10,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-cd "$ROOT"
+cd "${ROOT}"
 
 MODE=demo
 case "${1:-}" in
@@ -19,27 +19,27 @@ case "${1:-}" in
     --build) MODE=build ;;
     --test) MODE=test ;;
     -h | --help) sed -n '2,9p' "$0"; exit 0 ;;
-    *) echo "未知参数：$1（可用 --real / --build / --test）"; exit 2 ;;
+    *) echo "未知参数：${1}（可用 --real / --build / --test）"; exit 2 ;;
 esac
 
 mkdir -p dist
-LOG="$ROOT/dist/build-macos.log"
-: > "$LOG"
-exec > >(tee -a "$LOG") 2>&1
+LOG="${ROOT}/dist/build-macos.log"
+: > "${LOG}"
+exec > >(tee -a "${LOG}") 2>&1
 
 step() { printf '\n\033[1;36m==> %s\033[0m\n' "$*"; }
 fail() {
     printf '\n\033[1;31m✗ %s\033[0m\n' "$*"
-    echo "完整日志：$LOG（出错时把这个文件发给我）"
+    echo "完整日志：${LOG}（出错时把这个文件发给我）"
     exit 1
 }
-trap 'fail "第 $LINENO 行的命令失败（退出码 $?）"' ERR
+trap 'fail "第 ${LINENO} 行的命令失败（退出码 ${?}）"' ERR
 
 # ---------------------------------------------------------------- 环境
 step "检查环境"
 [ "$(uname -s)" = Darwin ] || fail "这个脚本只能在 macOS 上运行"
 ARCH="$(uname -m)"
-echo "macOS $(sw_vers -productVersion)，架构 $ARCH"
+echo "macOS $(sw_vers -productVersion)，架构 ${ARCH}"
 if [ "$(sysctl -n sysctl.proc_translated 2>/dev/null || echo 0)" = 1 ]; then
     fail "当前终端运行在 Rosetta 转译下，请关闭终端的「使用 Rosetta 打开」后重试"
 fi
@@ -51,27 +51,27 @@ if ! xcode-select -p > /dev/null 2>&1; then
 fi
 echo "Xcode 命令行工具：$(xcode-select -p)"
 
-if [ -f "$HOME/.cargo/env" ]; then
+if [ -f "${HOME}/.cargo/env" ]; then
     # shellcheck disable=SC1091
-    . "$HOME/.cargo/env"
+    . "${HOME}/.cargo/env"
 fi
 if ! command -v cargo > /dev/null 2>&1; then
     echo "没有找到 Rust。将用官方安装器 rustup 安装到 ~/.cargo 与 ~/.rustup（约 300 MB），"
     echo "安装器会在 shell 配置文件里加一行 Rust 的路径设置。"
     answer=n
     read -r -p "现在安装吗？[Y/n] " answer < /dev/tty || true
-    case "$answer" in
+    case "${answer}" in
         "" | [yY]*) ;;
         *) fail "已取消。也可以手动安装：https://rustup.rs" ;;
     esac
     curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
     # shellcheck disable=SC1091
-    . "$HOME/.cargo/env"
+    . "${HOME}/.cargo/env"
 fi
 
 # 代码用到了 Rust 1.88 起才支持的语法
 RUST_MINOR="$(rustc --version | awk '{print $2}' | cut -d. -f2)"
-if [ "$RUST_MINOR" -lt 88 ]; then
+if [ "${RUST_MINOR}" -lt 88 ]; then
     if command -v rustup > /dev/null 2>&1; then
         step "Rust 版本过旧（$(rustc --version)），正在更新"
         rustup update stable
@@ -84,7 +84,7 @@ echo "$(rustc --version)"
 VERSION="$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)"
 
 # ---------------------------------------------------------------- 测试
-if [ "$MODE" = test ]; then
+if [ "${MODE}" = test ]; then
     step "运行测试"
     cargo test --locked --release
     cargo test --locked --release -p i-slint-renderer-software --lib
@@ -93,30 +93,30 @@ if [ "$MODE" = test ]; then
 fi
 
 # ---------------------------------------------------------------- 编译
-step "编译 Relay $VERSION（第一次需要下载依赖，约 5–10 分钟）"
+step "编译 Relay ${VERSION}（第一次需要下载依赖，约 5–10 分钟）"
 cargo build --release --locked
 
 # ---------------------------------------------------------------- Relay.app
 step "打包 Relay.app"
-APP="$ROOT/dist/Relay.app"
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources/licenses"
-cp target/release/relay "$APP/Contents/MacOS/Relay"
-cp LICENSE "$APP/Contents/Resources/licenses/LICENSE-Relay.txt"
-cp assets/fonts/OFL-*.txt "$APP/Contents/Resources/licenses/"
+APP="${ROOT}/dist/Relay.app"
+rm -rf "${APP}"
+mkdir -p "${APP}/Contents/MacOS" "${APP}/Contents/Resources/licenses"
+cp target/release/relay "${APP}/Contents/MacOS/Relay"
+cp LICENSE "${APP}/Contents/Resources/licenses/LICENSE-Relay.txt"
+cp assets/fonts/OFL-*.txt "${APP}/Contents/Resources/licenses/"
 
 # 图标：从 1024×1024 的源图生成各尺寸，再合成 .icns
-ICONSET="$ROOT/target/Relay.iconset"
-rm -rf "$ICONSET"
-mkdir -p "$ICONSET"
+ICONSET="${ROOT}/target/Relay.iconset"
+rm -rf "${ICONSET}"
+mkdir -p "${ICONSET}"
 for size in 16 32 128 256 512; do
-    sips -z "$size" "$size" assets/macos/icon-1024.png --out "$ICONSET/icon_${size}x${size}.png" > /dev/null
+    sips -z "${size}" "${size}" assets/macos/icon-1024.png --out "${ICONSET}/icon_${size}x${size}.png" > /dev/null
     double=$((size * 2))
-    sips -z "$double" "$double" assets/macos/icon-1024.png --out "$ICONSET/icon_${size}x${size}@2x.png" > /dev/null
+    sips -z "${double}" "${double}" assets/macos/icon-1024.png --out "${ICONSET}/icon_${size}x${size}@2x.png" > /dev/null
 done
-iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/Relay.icns"
+iconutil -c icns "${ICONSET}" -o "${APP}/Contents/Resources/Relay.icns"
 
-cat > "$APP/Contents/Info.plist" << EOF
+cat > "${APP}/Contents/Info.plist" << EOF
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
@@ -127,8 +127,8 @@ cat > "$APP/Contents/Info.plist" << EOF
     <key>CFBundleExecutable</key>           <string>Relay</string>
     <key>CFBundleIconFile</key>             <string>Relay</string>
     <key>CFBundlePackageType</key>          <string>APPL</string>
-    <key>CFBundleShortVersionString</key>   <string>$VERSION</string>
-    <key>CFBundleVersion</key>              <string>$VERSION</string>
+    <key>CFBundleShortVersionString</key>   <string>${VERSION}</string>
+    <key>CFBundleVersion</key>              <string>${VERSION}</string>
     <key>CFBundleDevelopmentRegion</key>    <string>zh_CN</string>
     <key>LSMinimumSystemVersion</key>       <string>11.0</string>
     <key>LSApplicationCategoryType</key>    <string>public.app-category.developer-tools</string>
@@ -139,36 +139,36 @@ cat > "$APP/Contents/Info.plist" << EOF
 </dict>
 </plist>
 EOF
-plutil -lint "$APP/Contents/Info.plist" > /dev/null
+plutil -lint "${APP}/Contents/Info.plist" > /dev/null
 
 # 本机临时签名（Apple 芯片要求程序带签名；这不是开发者签名，发给别人时仍会被系统拦截）
-codesign --force --deep --sign - "$APP"
+codesign --force --deep --sign - "${APP}"
 
 # ---------------------------------------------------------------- dmg
 step "生成 dmg"
-DMG="$ROOT/dist/Relay-$VERSION-$ARCH.dmg"
-STAGE="$ROOT/target/dmg"
-rm -rf "$STAGE" "$DMG"
-mkdir -p "$STAGE"
-ditto "$APP" "$STAGE/Relay.app"
-ln -s /Applications "$STAGE/Applications"
-hdiutil create -volname "Relay $VERSION" -srcfolder "$STAGE" -ov -format UDZO "$DMG" > /dev/null
+DMG="${ROOT}/dist/Relay-${VERSION}-${ARCH}.dmg"
+STAGE="${ROOT}/target/dmg"
+rm -rf "${STAGE}" "${DMG}"
+mkdir -p "${STAGE}"
+ditto "${APP}" "${STAGE}/Relay.app"
+ln -s /Applications "${STAGE}/Applications"
+hdiutil create -volname "Relay ${VERSION}" -srcfolder "${STAGE}" -ov -format UDZO "${DMG}" > /dev/null
 
 step "完成"
-echo "程序：$APP（$(du -sh "$APP" | cut -f1)）"
-echo "安装镜像：$DMG（$(du -sh "$DMG" | cut -f1)）"
+echo "程序：${APP}（$(du -sh "${APP}" | cut -f1)）"
+echo "安装镜像：${DMG}（$(du -sh "${DMG}" | cut -f1)）"
 echo "打开 dmg，把 Relay 拖进「应用程序」即可安装。"
 
 # ---------------------------------------------------------------- 启动
 # 直接运行 .app 里的程序：窗口和 Dock 图标照常显示，同时把出错信息打印在这个终端里
 trap - ERR
-case "$MODE" in
+case "${MODE}" in
     demo)
         step "用演示数据启动（不联网，不读写你的配置；关闭窗口即退出）"
-        RELAY_SSH_DIR="$ROOT/tests/demo" RELAY_DEMO=1 "$APP/Contents/MacOS/Relay" || fail "Relay 异常退出（退出码 $?）"
+        RELAY_SSH_DIR="${ROOT}/tests/demo" RELAY_DEMO=1 "${APP}/Contents/MacOS/Relay" || fail "Relay 异常退出（退出码 ${?}）"
         ;;
     real)
         step "用你的 ~/.ssh 配置启动（关闭窗口即退出）"
-        "$APP/Contents/MacOS/Relay" || fail "Relay 异常退出（退出码 $?）"
+        "${APP}/Contents/MacOS/Relay" || fail "Relay 异常退出（退出码 ${?}）"
         ;;
 esac
