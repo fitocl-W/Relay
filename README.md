@@ -5,9 +5,9 @@
 <p align="center">通过 SSH 反向端口转发，让服务器借用本机代理上网。</p>
 
 <p align="center">
-  <a href="https://github.com/fitocl-W/Relay/releases/download/v4.1.1/RelaySetup-4.1.1.exe"><strong>下载 Relay 4.1.1 · Windows x64</strong></a>
+  <a href="https://github.com/fitocl-W/Relay/releases/download/v4.1.4/RelaySetup-4.1.4.exe"><strong>下载 Relay 4.1.4 · Windows x64</strong></a>
   &nbsp;·&nbsp;
-  <a href="https://github.com/fitocl-W/Relay/releases/tag/v4.1.1">更新日志</a>
+  <a href="https://github.com/fitocl-W/Relay/releases/tag/v4.1.4">更新日志</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/fitocl-W/Relay/releases">历史版本</a>
 </p>
@@ -26,8 +26,8 @@
 
 ## 安装
 
-- **Windows 10 / 11（64 位）** 下载 [RelaySetup-4.1.1.exe](https://github.com/fitocl-W/Relay/releases/download/v4.1.1/RelaySetup-4.1.1.exe)，运行安装程序即可全新安装或从 4.0.2 覆盖升级。升级前建议加密备份 `~/.ssh`，包括配置、主机记录和密钥。
-- **macOS（Apple 芯片）** 请[自行编译](#从源码构建)。4.1.1 尚未在 macOS 实机验证。
+- **Windows 10 / 11（64 位）** 下载 [RelaySetup-4.1.4.exe](https://github.com/fitocl-W/Relay/releases/download/v4.1.4/RelaySetup-4.1.4.exe)，运行安装程序即可全新安装或从 4.1.1、4.0.2 覆盖升级。升级前建议加密备份 `~/.ssh`，包括配置、主机记录和密钥。
+- **macOS（Apple 芯片）** 请[自行编译](#从源码构建)。4.1.4 尚未在 macOS 实机验证。
 
 从 4.0.2 升级后，首次启动会尝试将旧密码迁移到 Windows 凭据管理器。首次连接未记录的服务器时，请先核对主机指纹。详见[凭据与安全](#凭据与安全)。
 
@@ -48,7 +48,9 @@
 
 ## 密钥登录
 
-1. **选择身份**　在「设置 → 管理密钥」查看本机密钥，选择已有私钥，或创建带口令的 Ed25519 密钥。也可先将密钥加载到 OpenSSH Agent，再按指纹选择身份。如果只有 Agent 身份且没有本地私钥，登录时需要保持 Agent 可用。
+在服务器详情页点「配置密钥登录」，找到密钥后点「使用」即可进入「编辑服务器」。点右上角的 × 或「取消」会直接返回详情页。如果从编辑窗口进入，取消选择会保留已填写的内容。
+
+1. **选择身份**　在「设置 → SSH 安全 → 管理密钥」查看本机密钥，选择已有私钥，或创建带口令的 Ed25519 密钥。也可先将密钥加载到 OpenSSH Agent，再按指纹选择身份。如果只有 Agent 身份且没有本地私钥，登录时需要保持 Agent 可用。
 2. **部署并验证**　编辑服务器，选择「SSH 密钥」。已有授权可直接「验证并保存」。需要添加授权时，核对账号和公钥指纹，点「部署并验证」。Relay 只向目标账号追加公钥，再用新身份单独登录验证。验证成功后再移除已保存的密码。
 3. **批量部署与轮换**　在密钥详情中查看关联服务器，勾选目标并逐台查看结果。「开始轮换」会创建新密钥并逐台验证，保留旧授权。确认新密钥可独立登录后，再手动清退远端旧公钥。解除关联不会删除本地密钥或撤销远端授权。
 
@@ -66,7 +68,7 @@
 
 本机私钥与 Agent 身份按完整指纹合并，显示「已添加到 SSH Agent」。Relay 建立连接时优先请求该身份签名。如果 Agent 不可用或找不到这把密钥，Relay 会尝试同指纹的本机私钥，必要时再提示输入口令。服务器拒绝公钥或用户拒绝签名时会停止本次尝试。
 
-在「管理」中可以单独从 Agent 移除密钥，或永久删除选中的本地文件。前者会影响共用这个 Agent 的其他程序，后者无法在 Relay 中恢复，请先备份。存在同名且指纹匹配的 .pub 文件时，可选择是否一并删除。多份本地文件可以逐个切换查看。这两种操作都不会删除服务器上的公钥。
+在「管理」中可以单独从 Agent 移除密钥，或永久删除选中的本地文件。前者会影响共用这个 Agent 的其他程序，后者无法在 Relay 中恢复，请先备份。存在同名且指纹匹配的 `.pub` 文件时，可选择是否一并删除。多份本地文件可以逐个切换查看。这两种操作都不会删除服务器上的公钥。
 
 该功能只允许向本机 Windows OpenSSH 服务添加私钥。管理员授权步骤不包含私钥或口令。Agent 可能在 Relay 退出后继续持有密钥，同一账号下的应用可以请求签名。演示模式与隔离测试目录均不操作系统 Agent。
 
