@@ -1,6 +1,6 @@
 [package]
 name = "relay"
-version = "4.1.1"
+version = "4.1.4"
 rust-version = "1.96"
 edition = "2024"
 description = "Relay：经 SSH 反向端口转发，让服务器借用本机代理上网"
@@ -47,6 +47,7 @@ slint-build = "=1.19.1"
 
 [target."cfg(windows)".dependencies]
 windows-sys = { version = "0.61", features = [
+    "Win32_System_Services", "Win32_System_Pipes", "Win32_System_Registry", "Win32_System_SystemInformation",
     "Win32_UI_Shell", "Win32_UI_Controls_Dialogs", "Win32_Foundation", "Win32_Security_Credentials",
     "Win32_Security_Authorization", "Win32_System_Threading", "Win32_Storage_FileSystem",
 ] }

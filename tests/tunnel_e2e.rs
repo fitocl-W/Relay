@@ -217,7 +217,7 @@ async fn configure_and_verify_local_test_identity() {
     let known = relay::keyring::inspect(&root.path().join("id_ed25519")).unwrap();
     let other = relay::keyring::inspect(&root.path().join("relay_next")).unwrap();
     verify_login(&server, &pinned(known.fingerprint)).await.unwrap();
-    let mismatch = pinned(other.fingerprint);
+    let mismatch = pinned(other.fingerprint.clone());
     assert!(verify_login(&server, &mismatch).await.unwrap_err().0.contains("不匹配"));
     assert!(provision(&server, &current, &mismatch, &line).await.unwrap_err().0.contains("不匹配"));
     assert!(
@@ -232,6 +232,26 @@ async fn configure_and_verify_local_test_identity() {
     provision(&server, &first, &next, &second).await.unwrap();
     verify_login(&server, &first).await.unwrap();
     verify_login(&server, &next).await.unwrap();
+    let locked = Access {
+        auth: Auth::PinnedFile {
+            path: root.path().join("relay_next"),
+            fingerprint: other.fingerprint.clone(),
+            passphrase: None,
+        },
+        ..current.clone()
+    };
+    let need = verify_login(&server, &locked).await.unwrap_err();
+    assert_eq!(need.unlock_fingerprint(), Some(other.fingerprint.as_str()));
+    let unlocked = Access {
+        auth: Auth::PinnedFile {
+            path: root.path().join("relay_next"),
+            fingerprint: other.fingerprint.clone(),
+            passphrase: Some("ephemeral test phrase".into()),
+        },
+        ..current.clone()
+    };
+    verify_login(&server, &unlocked).await.unwrap();
+    println!("PASS Agent 不可用时只解锁同指纹本地私钥并验证登录");
     println!("PASS 仅选定身份、加密密钥、幂等授权、轮换后新旧身份独立登录");
     server.username = "restricted".into();
     assert!(provision(&server, &current, &first, &line).await.unwrap_err().0.contains("授权限制"));

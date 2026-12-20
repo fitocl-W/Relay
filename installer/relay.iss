@@ -9,7 +9,7 @@
 ;         配合 /VERYSILENT /DIR=<临时目录> 使用，测试完直接删除目录即可。
 
 #ifndef AppVersion
-  #define AppVersion "4.1.1"
+  #define AppVersion "4.1.4"
 #endif
 #ifdef Test
   #define AppGuid "5B0E7C2A-3F4D-4B8E-9C61-7A2D0E4F9B13"

@@ -1,5 +1,7 @@
 //! 本机 SSH 密钥。扫描只看指定目录，不递归，不启动外部进程，不缓存口令。
 use russh::keys::{Algorithm, HashAlg, PrivateKey, PublicKey, decode_secret_key, key::safe_rng, ssh_key::LineEnding};
+mod removal;
+pub use removal::LocalRemoval;
 use std::collections::BTreeSet;
 use std::fmt::Write as _;
 use std::fs::{self, File, OpenOptions};
@@ -181,6 +183,16 @@ pub fn unlock(path: &Path, passphrase: Option<&str>) -> Result<PrivateKey, Strin
     } else {
         decode_secret_key(text, None).map_err(|_| BAD_KEY.into())
     }
+}
+
+/// 只取 OpenSSH 文件自身的公钥头，不依赖同名 .pub。签名时另外核对指纹。
+pub fn public_header(path: &Path) -> Result<String, String> {
+    if is_pub(path) {
+        return public_text(read_public(path)?);
+    }
+    let text = read_key(path)?;
+    let key = PrivateKey::from_openssh(text.trim()).map_err(|_| BAD_KEY)?;
+    public_text(key.public_key().clone())
 }
 
 fn public_text(mut key: PublicKey) -> Result<String, String> {

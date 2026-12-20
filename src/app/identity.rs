@@ -7,6 +7,11 @@ use std::path::{Path, PathBuf};
 use zeroize::Zeroizing;
 
 mod deploy;
+mod manage;
+#[cfg(test)]
+mod navigation;
+#[cfg(windows)]
+mod windows;
 use deploy::Job;
 
 type Secret = Zeroizing<String>;
@@ -19,11 +24,12 @@ pub(super) struct Choice {
     info: KeyInfo,
     // Agent 仅提供公钥。绑定后另存公开部分，让系统终端选中相同身份。
     agent: Option<String>,
+    others: Vec<KeyInfo>,
 }
 
 impl Choice {
     fn file(info: KeyInfo) -> Self {
-        Self { info, agent: None }
+        Self { info, agent: None, others: Vec::new() }
     }
 
     fn agent(line: String, fingerprint: String) -> Self {
@@ -37,19 +43,60 @@ impl Choice {
             public_only: false,
             encrypted: false,
         };
-        Self { info, agent: Some(line) }
+        Self { info, agent: Some(line), others: Vec::new() }
     }
 
+    fn local(&self) -> bool {
+        !self.info.path.as_os_str().is_empty()
+    }
+    fn private(&self) -> bool {
+        self.local() && !self.info.public_only
+    }
+    fn usable(&self) -> bool {
+        self.private() || self.agent.is_some()
+    }
+    fn same(&self, other: &Choice) -> bool {
+        if self.info.fingerprint.is_empty() || other.info.fingerprint.is_empty() {
+            return self.local() && other.local() && self.info.path == other.info.path;
+        }
+        self.info.fingerprint == other.info.fingerprint
+    }
+
+    fn merge_into(entries: &mut Vec<Self>, mut c: Self) {
+        let Some(row) = entries.iter_mut().find(|r| r.same(&c)) else {
+            entries.push(c);
+            return;
+        };
+        if c.agent.is_some() {
+            row.agent = c.agent.take();
+        }
+        if !c.local() || c.info.path == row.info.path || row.others.iter().any(|k| k.path == c.info.path) {
+            return;
+        }
+        if !row.local() {
+            row.info = c.info;
+        } else if !row.private() && c.private() {
+            row.others.push(std::mem::replace(&mut row.info, c.info));
+        } else {
+            row.others.push(c.info);
+        }
+    }
+
+    fn select_path(&mut self, path: &Path) {
+        if let Some(i) = self.others.iter().position(|k| k.path == path) {
+            std::mem::swap(&mut self.info, &mut self.others[i]);
+        }
+    }
     fn name(&self) -> String {
-        if self.agent.is_some() {
+        if !self.local() {
             return if self.info.comment.is_empty() { "SSH Agent".into() } else { self.info.comment.clone() };
         }
         self.info.path.file_name().unwrap_or_default().to_string_lossy().into_owned()
     }
 
     fn meta(&self) -> String {
-        let source = if self.agent.is_some() {
-            "SSH Agent"
+        let source = if !self.local() {
+            "已添加到 SSH Agent"
         } else if self.info.public_only {
             "仅公钥"
         } else if self.info.encrypted {
@@ -57,12 +104,13 @@ impl Choice {
         } else {
             "未加密"
         };
-        format!("{}  ·  {source}", self.info.algorithm)
+        let extra = if self.local() && self.agent.is_some() { "  ·  已添加到 SSH Agent" } else { "" };
+        format!("{}  ·  {source}{extra}", self.info.algorithm)
     }
 
     fn auth(&self, manager: &Manager) -> Auth {
         let fingerprint = self.info.fingerprint.clone();
-        if self.agent.is_some() {
+        if !self.private() {
             Auth::Agent { fingerprint }
         } else {
             let path = self.info.path.clone();
@@ -73,10 +121,12 @@ impl Choice {
 
     pub(super) fn bind(&self, store: &mut ConfigStore, alias: &str) -> Result<(), String> {
         let info = &self.info;
-        if info.public_only || info.fingerprint.is_empty() {
+        if !self.usable() || info.fingerprint.is_empty() {
             return Err("请选择可用于登录的密钥".into());
         }
-        if let Some(line) = &self.agent {
+        if !self.private()
+            && let Some(line) = &self.agent
+        {
             let path = keyring::agent_identity(&store.ssh_dir, line, &info.fingerprint)?;
             store.set_login(alias, "agent", Some(&path), &info.fingerprint);
         } else {
@@ -122,6 +172,7 @@ fn new_name(dir: &Path) -> String {
 enum Work {
     Connect(ServerProfile, Option<Access>),
     Copy(Choice, bool),
+    Delete(Choice),
     Start(Job),
     Advance,
 }
@@ -130,9 +181,15 @@ enum Work {
 pub(super) struct Manager {
     choices: Vec<Choice>,
     picked: Option<Choice>,
+    // 详情页的快捷入口只记住目标。明确选择密钥之后才创建编辑器。
+    setup_target: Option<ServerProfile>,
     active: Option<Choice>,
     rotation: Option<String>,
     scan: u64,
+    #[cfg(windows)]
+    approve_enable: bool,
+    #[cfg(windows)]
+    import_key: Option<(russh::keys::PrivateKey, String)>,
     remembered: HashMap<PathBuf, Secret>,
     temporary: HashMap<PathBuf, Secret>,
     unlock: Option<(PathBuf, Work)>,
@@ -140,6 +197,7 @@ pub(super) struct Manager {
     job: Option<Job>,
     remove: Vec<String>,
     returning: String,
+    deletion: Option<keyring::LocalRemoval>,
 }
 
 impl Manager {
@@ -179,6 +237,16 @@ impl App {
 
     fn hide_panel(&mut self) {
         self.keys.scan = 0;
+        if self.keys.setup_target.take().is_some() {
+            self.keys.picked = None;
+        }
+        self.identity().set_choosing(false);
+        self.keys.deletion = None;
+        #[cfg(windows)]
+        {
+            self.keys.approve_enable = false;
+            self.keys.import_key = None;
+        }
         self.keys.unlock = None;
         self.keys.trust = None;
         self.keys.temporary.clear();
@@ -198,8 +266,7 @@ impl App {
         let key = mode != "password";
         self.identity().set_key_mode(key);
         let hint = match mode.as_str() {
-            "agent" => "终端 · SSH Agent",
-            "file" => "终端 · SSH 密钥",
+            "agent" | "file" => "终端 · 优先使用 SSH Agent",
             "auto" => "终端 · SSH 自动选择",
             "invalid" => "请重新设置认证方式",
             _ => platform::terminal_hint(),
@@ -208,7 +275,7 @@ impl App {
     }
 
     fn bound(&self, alias: &str) -> Option<Choice> {
-        let path = self.store.key_path(alias)?;
+        let path = self.preferred_local(alias).or_else(|| self.store.key_path(alias))?;
         let mode = self.store.login_mode(alias);
         let mut info = keyring::inspect(&path).ok()?;
         let saved = self.store.key_fingerprint(alias);
@@ -222,7 +289,7 @@ impl App {
             let line = keyring::public_line(&path, None).ok()?;
             return Some(Choice::agent(line, saved));
         }
-        (!info.public_only).then(|| Choice::file(info))
+        (!info.public_only).then(|| self.with_agent(Choice::file(info)))
     }
 
     fn pick_for_editor(&mut self, choice: Option<Choice>) {
@@ -273,7 +340,7 @@ impl App {
             self.error("演示模式下不访问本机密钥或服务器");
             return;
         }
-        if self.identity().get_busy() && action != "back" {
+        if self.identity().get_busy() && !matches!(action, "back" | "dismiss") {
             return;
         }
         if self.closing {
@@ -283,17 +350,14 @@ impl App {
         let item = if index >= 0 { self.keys.choices.get(index as usize) } else { self.keys.active.as_ref() }.cloned();
         match action {
             "library" => self.library(false),
-            "setup" => {
-                self.edit_server();
-                self.change_method(2);
-                if let Some(c) = self.keys.picked.clone() {
-                    self.identity().set_choosing(true);
-                    self.details(c);
-                }
-            }
+            "setup" => self.open_key_setup(),
             "choose" => self.library(true),
             "method" => self.change_method(index),
             "refresh" => self.library(self.identity().get_choosing()),
+            #[cfg(windows)]
+            "agent-start" => self.show_service(),
+            #[cfg(windows)]
+            "agent-add" => self.begin_import(),
             "browse" => {
                 self.identity().set_path("".into());
                 self.panel(
@@ -305,6 +369,9 @@ impl App {
                 );
             }
             "new" => self.create_key(false),
+            "next-file" => self.next_local_file(),
+            "remove-agent" => self.confirm_agent_removal(),
+            "delete-local" => self.plan_local_removal(),
             "rotate" => self.create_key(true),
             "details" => {
                 if let Some(c) = item {
@@ -323,11 +390,10 @@ impl App {
             }
             "default" => {
                 if let Some(c) = item
-                    && c.agent.is_none()
-                    && !c.info.public_only
+                    && c.private()
                     && self.setting(|s| s.set_default_key(Some(&c.info.path)))
                 {
-                    self.library(false);
+                    self.library(self.identity().get_choosing());
                     self.toast("已设为默认密钥");
                 }
             }
@@ -344,7 +410,7 @@ impl App {
                 }
             }
             "toggle" | "all" | "none" => self.select_targets(action, index),
-            "back" => self.back(),
+            "dismiss" | "back" => self.back(action == "dismiss"),
             "confirm" => self.confirm_panel(),
             _ => {}
         }
@@ -373,6 +439,14 @@ impl App {
             "create" => self.generate_key(false),
             "unprotected" => self.generate_key(true),
             "unlock" => self.accept_passphrase(),
+            "remove-agent" => self.remove_agent_key(),
+            "delete-local" => self.delete_local(),
+            #[cfg(windows)]
+            "agent-start" => self.start_service(),
+            #[cfg(windows)]
+            "agent-unlock" => self.prepare_import(),
+            #[cfg(windows)]
+            "agent-add" => self.finish_import(),
             "host" => self.trust_host(),
             "batch" => self.batch_confirm(),
             "deploy" => self.run_confirmed(),
@@ -394,24 +468,52 @@ impl App {
             Ok(i) => i,
             Err(e) => return self.feedback(&e),
         };
-        let c = Choice::file(info);
-        if self.identity().get_choosing() && !c.info.public_only {
+        let c = self.with_agent(Choice::file(info));
+        if self.identity().get_choosing() && c.usable() {
             self.select_key(c);
         } else {
             self.details(c);
         }
     }
 
-    fn select_key(&mut self, c: Choice) {
-        if !self.ui.get_sd_open() || c.info.public_only {
+    fn open_key_setup(&mut self) {
+        if !self.free_for_prompt() {
             return;
         }
-        self.pick_for_editor(Some(c));
+        let Some(target) = self.servers.get(&self.current).cloned() else { return };
+        let bound = self.bound(&target.alias);
+        self.keys.setup_target = Some(target);
+        self.keys.picked = bound.clone();
+        self.library(true);
+        if let Some(key) = bound {
+            self.details(key);
+        }
+    }
+
+    fn select_key(&mut self, c: Choice) {
+        if !c.usable() {
+            return;
+        }
+        if let Some(target) = self.keys.setup_target.take() {
+            // 等待文件选择或密钥创建时，不能把结果应用到另一台服务器。
+            if self.current != target.alias || self.servers.get(&target.alias) != Some(&target) {
+                self.keys.picked = None;
+                self.hide_panel();
+                self.error("当前服务器已变化，请重新选择密钥");
+                return;
+            }
+            self.edit_server();
+            self.identity().set_method(2);
+        }
+        if !self.ui.get_sd_open() {
+            return;
+        }
+        self.pick_for_editor(Some(self.with_agent(c)));
         self.ui.set_sd_error("".into());
         self.hide_panel();
     }
 
-    fn back(&mut self) {
+    fn back(&mut self, dismiss: bool) {
         let g = self.identity();
         let choosing = g.get_choosing();
         let p = g.get_page();
@@ -425,6 +527,20 @@ impl App {
             return;
         }
         match p.as_str() {
+            #[cfg(windows)]
+            "agent-start" => {
+                self.keys.approve_enable = false;
+                self.library(choosing);
+            }
+            #[cfg(windows)]
+            "agent-add" | "agent-unlock" => {
+                self.keys.import_key = None;
+                self.restore_details();
+            }
+            "remove-agent" | "delete-local" => {
+                self.keys.deletion = None;
+                self.restore_details();
+            }
             "host" | "unlock" => {
                 let work = self.keys.trust.take().map(|t| t.2).or_else(|| self.keys.unlock.take().map(|t| t.1));
                 match work {
@@ -434,9 +550,11 @@ impl App {
                         self.show_batch();
                     }
                     Some(Work::Copy(..)) => self.restore_panel(),
+                    Some(Work::Delete(_)) => self.restore_details(),
                     _ => self.hide_panel(),
                 }
             }
+            "details" if dismiss && self.keys.setup_target.is_some() => self.hide_panel(),
             "path" | "details" | "create" => {
                 self.keys.rotation = None;
                 self.library(choosing);
@@ -469,6 +587,9 @@ impl App {
         );
         self.identity().set_choosing(choosing);
         self.identity().set_agent_note("正在检测 SSH Agent…".into());
+        self.identity().set_agent_action("".into());
+        self.identity().set_agent_ready(false);
+        self.identity().set_agent_added(false);
         self.keys.scan = next_attempt();
         let scan = self.keys.scan;
         self.keys.choices.clear();
@@ -476,7 +597,8 @@ impl App {
         let dir = self.store.ssh_dir.clone();
         let mut extra: Vec<_> = self.servers.keys().filter_map(|a| self.store.key_path(a)).collect();
         extra.extend(self.store.default_key());
-        extra.extend(self.keys.picked.as_ref().map(|c| c.info.path.clone()));
+        extra.extend(self.keys.picked.as_ref().filter(|c| c.local()).map(|c| c.info.path.clone()));
+        extra.extend(self.keys.active.as_ref().filter(|c| c.local()).map(|c| c.info.path.clone()));
         self.runtime.spawn(async move {
             let files = tokio::task::spawn_blocking(move || {
                 let mut files = keyring::discover(&dir);
@@ -488,12 +610,27 @@ impl App {
                         files.push(item);
                     }
                 }
-                files.into_iter().map(Choice::file).collect::<Vec<_>>()
+                let mut all = vec![];
+                for file in files {
+                    Choice::merge_into(&mut all, Choice::file(file));
+                }
+                all
             })
             .await
             .unwrap_or_default();
             later(move |a| {
                 if a.keys.scan == scan {
+                    let mut files = files;
+                    for row in &mut files {
+                        if let Some(default) = a.store.default_key() {
+                            row.select_path(&default);
+                        }
+                        if let Some(p) = &a.keys.picked
+                            && p.private()
+                        {
+                            row.select_path(&p.info.path);
+                        }
+                    }
                     a.keys.choices = files;
                     a.render_keys();
                 }
@@ -501,23 +638,54 @@ impl App {
             if std::env::var_os("RELAY_SSH_DIR").is_some() {
                 later(move |a| {
                     if a.keys.scan == scan {
-                        a.identity().set_agent_note("使用隔离目录，已停用系统代理".into());
+                        a.identity().set_agent_note("隔离模式下不访问系统 SSH Agent".into());
                     }
                 });
                 return;
             }
+            #[cfg(windows)]
+            let state = tunnel::agent_service();
             let agent = tunnel::agent_keys().await;
             later(move |a| {
                 if a.keys.scan == scan {
                     let note = match agent {
                         Ok(keys) => {
                             let n = keys.len();
-                            a.keys.choices.extend(keys.into_iter().map(|(line, fp)| Choice::agent(line, fp)));
-                            format!("已连接，提供 {n} 个身份")
+                            #[cfg(windows)]
+                            a.identity().set_agent_ready(matches!(state, tunnel::ServiceState::Running(_)));
+                            for (line, fp) in keys {
+                                let mut entry = Choice::agent(line, fp);
+                                if entry.info.comment.is_empty() {
+                                    if let Some(file) = a.keys.choices.iter().find(|f| {
+                                        f.agent.is_none()
+                                            && !f.info.public_only
+                                            && f.info.fingerprint == entry.info.fingerprint
+                                    }) {
+                                        entry.info.comment = file.name();
+                                    } else {
+                                        entry.info.comment =
+                                            format!("SSH Agent · {}", short(&entry.info.fingerprint, 19));
+                                    }
+                                }
+                                Choice::merge_into(&mut a.keys.choices, entry);
+                            }
+                            if n == 0 {
+                                "已连接，尚未加载密钥".to_string()
+                            } else {
+                                format!("已连接，提供 {n} 个身份")
+                            }
                         }
+                        #[cfg(windows)]
+                        Err(_) => {
+                            let (hint, action) = windows::service_hint(state);
+                            a.identity().set_agent_action(action.into());
+                            hint.into()
+                        }
+                        #[cfg(not(windows))]
                         Err(_) => "未连接，可使用本机私钥文件".into(),
                     };
                     a.identity().set_agent_note(note.into());
+                    a.sync_agent_badge();
                     a.render_keys();
                 }
             });
@@ -540,45 +708,68 @@ impl App {
         }
     }
 
+    fn sync_agent_badge(&mut self) {
+        if let Some(c) = self.keys.active.as_mut()
+            && let Some(row) = self.keys.choices.iter().find(|row| row.same(c))
+        {
+            c.agent = row.agent.clone();
+        }
+        let added = self.keys.active.as_ref().is_some_and(|c| c.agent.is_some());
+        self.identity().set_agent_added(added);
+        if self.identity().get_page() == "details"
+            && let Some(c) = self.keys.active.as_ref()
+        {
+            self.identity().set_key_meta(self.describe(c).into());
+            self.identity().set_can_use(c.usable());
+        }
+        if self.ui.get_sd_open()
+            && let Some(p) = self.keys.picked.as_ref()
+            && let Some(row) = self.keys.choices.iter().find(|i| i.same(p))
+        {
+            self.pick_for_editor(Some(row.clone()));
+        }
+    }
+
     fn render_keys(&self) {
         let default = self.store.default_key();
-        let rows =
-            self.keys
-                .choices
-                .iter()
-                .map(|c| {
-                    let badge = if c.info.public_only {
-                        "仅公钥"
-                    } else if Some(&c.info.path) == default.as_ref() {
-                        "默认"
-                    } else if self.keys.picked.as_ref().is_some_and(|p| {
-                        p.info.fingerprint == c.info.fingerprint && p.agent.is_some() == c.agent.is_some()
-                    }) {
-                        "已选"
-                    } else {
-                        ""
-                    };
-                    IdentityRow {
-                        name: c.name().into(),
-                        detail: self.describe(c).into(),
-                        fingerprint: c.info.fingerprint.as_str().into(),
-                        badge: badge.into(),
-                        agent: c.agent.is_some(),
-                        usable: !c.info.public_only,
-                    }
-                })
-                .collect::<Vec<_>>();
+        let rows = self
+            .keys
+            .choices
+            .iter()
+            .map(|c| {
+                let badge = if !c.usable() {
+                    "仅公钥"
+                } else if Some(&c.info.path) == default.as_ref() {
+                    "默认"
+                } else if self.keys.picked.as_ref().is_some_and(|p| p.same(c)) {
+                    "已选"
+                } else {
+                    ""
+                };
+                IdentityRow {
+                    name: c.name().into(),
+                    detail: self.describe(c).into(),
+                    fingerprint: c.info.fingerprint.as_str().into(),
+                    badge: badge.into(),
+                    agent: !c.private() && c.agent.is_some(),
+                    usable: c.usable(),
+                }
+            })
+            .collect::<Vec<_>>();
         self.identity().set_items(ModelRc::new(VecModel::from(rows)));
     }
 
     fn details(&mut self, c: Choice) {
-        let path = if c.agent.is_some() {
+        let c = self.with_agent(c);
+        let path = if !c.local() {
             "SSH Agent 提供签名，私钥由代理管理。".into()
         } else {
             c.info.path.to_string_lossy().into_owned()
         };
-        let note = if c.info.public_only {
+        let note = if !c.usable() {
             "仅有公钥。登录时请选择对应的私钥文件或 SSH Agent 身份。"
+        } else if c.private() && c.agent.is_some() {
+            "移除 Agent 身份与删除本地文件是两个独立操作。"
         } else {
             "删除服务器只会解除关联，本地密钥文件会保留。"
         };
@@ -587,11 +778,16 @@ impl App {
         g.set_key_name(c.name().into());
         g.set_fingerprint(c.info.fingerprint.as_str().into());
         g.set_key_meta(self.describe(&c).into());
-        g.set_can_use(!c.info.public_only);
-        g.set_is_agent(c.agent.is_some());
+        g.set_can_use(c.usable());
+        g.set_is_agent(!c.private());
+        g.set_has_local(c.local());
+        g.set_multiple(!c.others.is_empty());
+        g.set_file_count((1 + c.others.len()) as i32);
+        g.set_is_public(c.info.public_only);
         let links = self.linked(&c);
         g.set_linked(if links.is_empty() { "暂未关联".into() } else { short(&links.join("、"), 35).into() });
         self.keys.active = Some(c);
+        self.sync_agent_badge();
     }
 
     fn restore_details(&mut self) {
@@ -737,16 +933,20 @@ impl App {
                     self.refresh_all();
                 }
             }
+            Work::Delete(c) => self.prepare_local_removal(c),
             Work::Copy(c, export) => {
                 if self.identity().get_page() != "unlock" {
                     self.keys.returning = self.identity().get_page().to_string();
                 }
-                if c.info.encrypted && self.keys.pass(&c.info.path).is_none() {
-                    self.ask_unlock(c.info.path.clone(), Work::Copy(c, export));
+                if !export && let Some(line) = &c.agent {
+                    if self.identity().get_page() == "unlock" {
+                        self.restore_panel();
+                    }
+                    self.copy(line, "已复制公钥");
                     return;
                 }
-                if let Some(line) = &c.agent {
-                    self.copy(line, "已复制公钥");
+                if c.info.encrypted && self.keys.pass(&c.info.path).is_none() {
+                    self.ask_unlock(c.info.path.clone(), Work::Copy(c, export));
                     return;
                 }
                 let phrase = self.keys.pass(&c.info.path).map(Secret::new);
@@ -823,21 +1023,11 @@ impl App {
             && !self.closing
     }
 
-    fn file_needs_unlock(&self, alias: &str, interactive: bool) -> Option<PathBuf> {
-        let path = self.store.key_path(alias)?;
-        if self.store.login_mode(alias) == "agent"
-            || self.keys.remembered.contains_key(&path)
-            || (interactive && self.keys.temporary.contains_key(&path))
-        {
-            return None;
-        }
-        keyring::inspect(&path).ok()?.encrypted.then_some(path)
-    }
-
     fn access(&self, alias: &str, trust: Option<String>, interactive: bool) -> Result<Access, String> {
         let dir = self.store.ssh_dir.clone();
         let mode = self.store.login_mode(alias);
         let fingerprint = self.store.key_fingerprint(alias);
+        let fallback = if matches!(mode.as_str(), "agent" | "file") { self.preferred_local(alias) } else { None };
         let auth = match mode.as_str() {
             "invalid" => return Err("登录设置不完整，请重新选择认证方式".into()),
             "password" => {
@@ -847,9 +1037,9 @@ impl App {
                 }
                 Auth::Password(secret)
             }
-            "agent" if !fingerprint.is_empty() => Auth::Agent { fingerprint },
-            "agent" => return Err("请重新选择 SSH Agent 身份".into()),
-            _ => match self.store.login_key(alias).map_err(|e| e.to_string())? {
+            "agent" if fallback.is_none() && !fingerprint.is_empty() => Auth::Agent { fingerprint },
+            "agent" if fallback.is_none() => return Err("请重新选择 SSH Agent 身份".into()),
+            _ => match fallback.or(self.store.login_key(alias).map_err(|e| e.to_string())?) {
                 Some(path) => {
                     let passphrase = if interactive {
                         self.keys.pass(&path)
@@ -862,7 +1052,18 @@ impl App {
                         Auth::PinnedFile { path, passphrase, fingerprint }
                     }
                 }
-                None if mode == "auto" => Auth::Auto,
+                None if mode == "auto" => {
+                    let selected =
+                        ["id_ed25519", "id_ecdsa", "id_rsa"].iter().map(|name| dir.join(name)).find_map(|path| {
+                            let phrase = if interactive {
+                                self.keys.pass(&path)
+                            } else {
+                                self.keys.remembered.get(&path).map(|s| s.to_string())
+                            }?;
+                            Some(Auth::File { path, passphrase: Some(phrase) })
+                        });
+                    selected.unwrap_or(Auth::Auto)
+                }
                 None => return Err("未指定私钥文件，请编辑服务器".into()),
             },
         };
@@ -870,17 +1071,21 @@ impl App {
     }
 
     pub(super) fn connect_access(&mut self, profile: &ServerProfile) -> Result<Access, String> {
-        if let Some(path) = self.file_needs_unlock(&profile.alias, false) {
-            if self.free_for_prompt() {
-                self.ask_unlock(path, Work::Connect(profile.clone(), None));
-            }
-            return Err("请解锁私钥后连接".into());
-        }
         self.access(&profile.alias, None, false)
     }
 
     pub(super) fn connection_error(&mut self, alias: &str, token: u64, e: TunnelError, retry: Option<Access>) {
         if self.closing || !self.states.get(alias).is_some_and(|s| s.token == token && s.desired && s.connecting) {
+            return;
+        }
+        if let Some(fp) = e.unlock_fingerprint() {
+            let local = self.unlock_path(alias, fp);
+            self.on_failed(alias, token, "请解锁本地私钥后连接".into(), true);
+            if self.free_for_prompt()
+                && let (Some(p), Some(path)) = (self.servers.get(alias).cloned(), local)
+            {
+                self.ask_unlock(path, Work::Connect(p, None));
+            }
             return;
         }
         let host_error = e.is_host_error();
@@ -932,7 +1137,7 @@ impl App {
         if self.store.login_mode(alias) == "invalid" {
             return Err("请重新选择认证方式".into());
         }
-        let path = self.store.login_key(alias).map_err(|e| e.to_string())?;
+        let path = self.preferred_local(alias).or(self.store.login_key(alias).map_err(|e| e.to_string())?);
         let expected = self.store.key_fingerprint(alias);
         if path.is_none() && matches!(self.store.login_mode(alias).as_str(), "file" | "agent") {
             return Err("找不到已绑定的 SSH 密钥，请重新选择".into());

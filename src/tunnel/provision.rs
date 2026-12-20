@@ -213,7 +213,7 @@ pub async fn provision(
     let _ = handle.disconnect(Disconnect::ByApplication, "", "zh").await;
     let state = result.map_err(|_| err("配置超时，请检查远端授权后再试"))??;
     let (verified, _) = login(profile, &target, Some(&fp)).await.map_err(|e| {
-        if e.is_host_error() {
+        if e.is_host_error() || e.unlock_fingerprint().is_some() {
             return e;
         }
         match state {

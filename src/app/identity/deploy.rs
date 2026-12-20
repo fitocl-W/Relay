@@ -301,11 +301,15 @@ impl App {
 
     pub(super) fn prepare_job(&mut self, job: Job) {
         let c = &job.key;
-        if c.info.public_only {
+        if !c.usable() {
             self.feedback("仅有公钥，无法验证登录");
             return;
         }
-        if c.info.encrypted && self.keys.pass(&c.info.path).is_none() {
+        if c.agent.is_none()
+            && c.info.encrypted
+            && c.info.fingerprint.is_empty()
+            && self.keys.pass(&c.info.path).is_none()
+        {
             self.ask_unlock(c.info.path.clone(), Work::Start(job));
             return;
         }
@@ -316,6 +320,7 @@ impl App {
         self.runtime.spawn_blocking(move || {
             let result = match key.agent {
                 Some(line) => Ok(line),
+                None if key.info.encrypted && phrase.is_none() => keyring::public_header(&key.info.path),
                 None => keyring::public_line(&key.info.path, phrase.as_ref().map(|p| p.as_str())),
             };
             later(move |a| {
@@ -377,13 +382,6 @@ impl App {
         }
         let source = if job.batch { Some(profile.alias.clone()) } else { job.source.clone() };
         let deploy = job.deploy;
-        if deploy
-            && let Some(alias) = &source
-            && let Some(path) = self.file_needs_unlock(alias, true)
-        {
-            self.ask_unlock(path, Work::Advance);
-            return;
-        }
         let job = self.keys.job.as_ref().unwrap();
         let current = if !deploy {
             None
@@ -425,6 +423,22 @@ impl App {
         {
             self.ask_host(p, fp, Work::Advance);
             return;
+        }
+        if let Err(e) = &result
+            && let Some(fp) = e.unlock_fingerprint()
+        {
+            let source = if job.batch { Some(p.alias.as_str()) } else { job.source.as_deref() };
+            let path = if job.key.private() && job.key.info.fingerprint == fp {
+                Some(job.key.info.path.clone())
+            } else {
+                source.and_then(|a| self.unlock_path(a, fp))
+            };
+            if let Some(path) = path
+                && self.keys.pass(&path).is_none()
+            {
+                self.ask_unlock(path, Work::Advance);
+                return;
+            }
         }
         let c = job.key.clone();
         if !job.batch {

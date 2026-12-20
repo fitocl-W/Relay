@@ -26,8 +26,14 @@ use crate::config::ServerProfile;
 mod auth;
 mod host;
 mod provision;
-pub use auth::{Access, Auth, agent_keys};
+#[cfg(windows)]
+mod windows_agent;
+#[cfg(windows)]
+pub use auth::add_to_agent;
+pub use auth::{Access, Auth, agent_keys, remove_from_agent};
 pub use provision::provision;
+#[cfg(windows)]
+pub use windows_agent::{ServiceState, agent_service, start_agent_service};
 
 pub const BIND_HOST: &str = "127.0.0.1";
 const TIMEOUT: Duration = Duration::from_secs(10);
@@ -46,10 +52,15 @@ impl fmt::Display for TunnelError {
 
 impl std::error::Error for TunnelError {}
 
+const UNLOCK_NEEDED: &str = "认证失败，请解锁对应的本地私钥 ";
 const AUTH_DENIED: &str = "认证失败，请检查用户名或密码";
 impl TunnelError {
     pub fn is_auth_denied(&self) -> bool {
         self.0.starts_with("认证失败")
+    }
+
+    pub fn unlock_fingerprint(&self) -> Option<&str> {
+        self.0.strip_prefix(UNLOCK_NEEDED)
     }
 
     pub fn untrusted_fingerprint(&self) -> Option<String> {

@@ -1551,6 +1551,12 @@ pub fn wire(ui: &AppWindow, tray: &RelayTray) {
     ui.on_sd_save(|| with_app(|a| a.save_server()));
     ui.on_sd_cancel(|| with_app(|a| a.close_editor()));
     ui.global::<crate::Identity>().on_action(|action, index| {
+        #[cfg(windows)]
+        if action == "agent-file" {
+            let result = platform::choose_private_key();
+            with_app(move |a| a.agent_file_chosen(result));
+            return;
+        }
         if action == "pick" {
             let result = platform::choose_private_key();
             with_app(move |a| a.file_chosen(result));
